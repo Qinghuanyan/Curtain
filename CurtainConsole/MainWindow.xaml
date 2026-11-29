@@ -1,0 +1,10 @@
+<Window x:Class="Curtain.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
+        Title="Curtain" Width="1120" Height="760" MinWidth="720" MinHeight="520"
+        Background="#0B0D10" WindowStartupLocation="CenterScreen" Icon="Assets/curtain.ico">
+    <Grid>
+        <wv2:WebView2 x:Name="Web" DefaultBackgroundColor="#0B0D10" />
+    </Grid>
+</Window>

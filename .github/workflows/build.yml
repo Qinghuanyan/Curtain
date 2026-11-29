@@ -1,0 +1,64 @@
+name: build
+
+# CI 只做"能编出来 + 产 SHA256"这两件事。
+# 注入/窗口/亲和性判据需要交互桌面与管理员会话，放在本机 tests\run-tests.ps1 里跑，不放进 CI。
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: 安装 MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: 生成 BuildInfo（版本单一真源）
+        shell: pwsh
+        run: ./tools/gen-build-info.ps1
+
+      - name: 构建载荷（x64/x86）
+        shell: pwsh
+        run: |
+          # 本机固定 v145（VS18 BuildTools）；CI 的 VS2022 只有 v143，用属性覆盖。
+          msbuild ctcore-x64\ctcore-x64.vcxproj -p:Configuration=Release -p:Platform=x64 -p:PlatformToolset=v143 -p:TrackFileAccess=false -m
+          msbuild ctcore-x86\ctcore-x86.vcxproj -p:Configuration=Release -p:Platform=Win32 -p:PlatformToolset=v143 -p:TrackFileAccess=false -m
+
+      - name: 构建控制台
+        shell: pwsh
+        run: dotnet build CurtainConsole\CurtainConsole.csproj -c Release -nologo
+
+      - name: 打包 portable + SHA256
+        shell: pwsh
+        run: |
+          $dist = Join-Path $PWD 'ci-dist'
+          $app = Join-Path $dist '_app'
+          dotnet publish CurtainConsole\CurtainConsole.csproj -c Release -r win-x64 --self-contained true -o $app -nologo
+          $portable = Join-Path $dist 'Curtain-Portable'
+          New-Item -ItemType Directory -Path (Join-Path $portable 'payload') -Force | Out-Null
+          Copy-Item "$app\*" $portable -Recurse -Force
+          Copy-Item '$Build\ctcore-x64.dll' (Join-Path $portable 'payload') -Force
+          Copy-Item '$Build\ctcore-x86.dll' (Join-Path $portable 'payload') -Force
+          $zip = Join-Path $dist 'Curtain-Portable.zip'
+          Compress-Archive -Path (Join-Path $portable '*') -DestinationPath $zip -Force
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
+          "$hash  Curtain-Portable.zip" | Set-Content (Join-Path $dist 'SHA256SUMS.txt') -Encoding ASCII
+          Get-Content (Join-Path $dist 'SHA256SUMS.txt')
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: curtain-portable
+          path: |
+            ci-dist/Curtain-Portable.zip
+            ci-dist/SHA256SUMS.txt

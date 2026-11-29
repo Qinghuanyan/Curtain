@@ -1,0 +1,57 @@
+<Solution>
+  <Folder Name="/Global/">
+    <File Path="Global/CTConst.cs" />
+  </Folder>
+  <Folder Name="/Install/">
+    <Project Path="Install/Install.vcxproj" Id="bce48dae-232e-4b3d-b5b5-d0b29bb7e9de">
+      <BuildDependency Project="BuildTask/BuildTask.csproj" />
+      <BuildDependency Project="Stager/Stager.csproj" />
+      <Platform Project="Win32" />
+    </Project>
+    <Project Path="InstallShellcode/InstallShellcode.vcxitems" Id="deab25fd-2042-4bd6-bf4b-0802dccc70f5" />
+    <Project Path="Service/Service.vcxitems" Id="46e171d4-1811-48be-8867-a63c28761d28" />
+    <Project Path="Service32/Service32.vcxproj" Id="7271afd1-10f6-4589-95b7-3abf98e7b2ca">
+      <BuildDependency Project="BuildTask/BuildTask.csproj" />
+      <Platform Project="Win32" />
+    </Project>
+    <Project Path="Service64/Service64.vcxproj" Id="e3104b33-db3d-4c83-b393-1e05e1ff2b10">
+      <BuildDependency Project="BuildTask/BuildTask.csproj" />
+    </Project>
+    <Project Path="Stager/Stager.csproj" Id="4d71336e-6ef6-4df1-8457-b94dc3d73fe7">
+      <BuildDependency Project="BuildTask/BuildTask.csproj" />
+      <BuildDependency Project="ctcore-x64/ctcore-x64.vcxproj" />
+      <BuildDependency Project="ctcore-x86/ctcore-x86.vcxproj" />
+      <BuildDependency Project="Service32/Service32.vcxproj" />
+      <BuildDependency Project="Service64/Service64.vcxproj" />
+    </Project>
+  </Folder>
+  <Folder Name="/Rootkit/">
+    <Project Path="ctcore-x64/ctcore-x64.vcxproj" Id="06af1d64-f2fc-4767-8794-7313c7bb0a40">
+      <BuildDependency Project="BuildTask/BuildTask.csproj" />
+      <BuildType Project="Release" />
+    </Project>
+    <Project Path="ctcore-x86/ctcore-x86.vcxproj" Id="1ba54a13-b390-47b3-9628-b58a2bba193b">
+      <BuildDependency Project="BuildTask/BuildTask.csproj" />
+      <BuildType Project="Release" />
+      <Platform Project="Win32" />
+    </Project>
+    <Project Path="ctcore/ctcore.vcxitems" Id="6e4bb100-c3c9-4cf7-a637-08c2482c6b94" />
+    <Project Path="ctapi/ctapi.vcxitems" Id="525fd9eb-628a-4d93-b320-3c1dfa0a216d" />
+    <Project Path="ReflectiveDllMain/ReflectiveDllMain.vcxitems" Id="beabb20f-6030-4275-a8cf-56245417f4b1" />
+    <Project Path="Unhook/Unhook.vcxitems" Id="631adcf8-7809-4c45-b29a-30ecf33592d6" />
+  </Folder>
+  <Folder Name="/Uninstall/">
+    <Project Path="Uninstall/Uninstall.vcxproj" Id="f0005d08-6278-4bfe-b492-f86ccec797d5">
+      <BuildDependency Project="BuildTask/BuildTask.csproj" />
+      <BuildDependency Project="Uninstall64/Uninstall64.vcxproj" />
+      <Platform Project="Win32" />
+    </Project>
+    <Project Path="Uninstall64/Uninstall64.vcxproj" Id="00d7268a-92a9-4cd4-addf-175e9bf16ae0">
+      <BuildDependency Project="BuildTask/BuildTask.csproj" />
+    </Project>
+  </Folder>
+  <Folder Name="/Console/">
+    <Project Path="CurtainConsole/CurtainConsole.csproj" />
+  </Folder>
+  <Project Path="BuildTask/BuildTask.csproj" />
+</Solution>

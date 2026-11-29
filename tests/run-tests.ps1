@@ -1,0 +1,253 @@
+# Curtain 回归脚本（安全版）
+# 原则：只做单进程注入 + 自注入基准，禁止 --hide-all / --inject-all / --selftest 这类全机动作。
+# 用法：
+#   pwsh -NoProfile -File tests\run-tests.ps1              # 全量（含界面截图）
+#   pwsh -NoProfile -File tests\run-tests.ps1 -SkipUi      # 跳过截图
+# 结束时会 --detach-all 并清空本次写入的规则，把机器还原干净。
+
+param(
+    [switch]$SkipUi
+)
+
+$ErrorActionPreference = 'Continue'
+
+$root = Split-Path -Parent $PSScriptRoot
+$exe = Join-Path $root 'CurtainConsole\bin\Release\net8.0-windows\CurtainConsole.exe'
+$payloadDir = Join-Path $root 'CurtainConsole\bin\Release\net8.0-windows\payload'
+$coreX64 = Join-Path $root '$Build\ctcore-x64.dll'
+$cfg = 'HKLM:\SOFTWARE\$7cconfig'
+$cliLog = Join-Path $env:TEMP 'curtain-cli.log'
+$execOut = Join-Path $env:TEMP 'curtain-exec.json'
+
+$script:failures = 0
+$script:results = @()
+
+function Check {
+    param([string]$Name, [bool]$Ok, [string]$Detail)
+
+    $verdict = if ($Ok) { 'PASS' } else { 'FAIL' }
+    if (-not $Ok) { $script:failures++ }
+    $script:results += [pscustomobject]@{ Test = $Name; Verdict = $verdict; Detail = $Detail }
+    '{0,-34} {1}  {2}' -f $Name, $verdict, $Detail
+}
+
+function Invoke-Curtain {
+    param([string[]]$Arguments)
+
+    Remove-Item $cliLog -ErrorAction SilentlyContinue
+    Start-Process -FilePath $exe -ArgumentList $Arguments -Wait -WindowStyle Hidden | Out-Null
+    return (Get-Content $cliLog -Raw -ErrorAction SilentlyContinue)
+}
+
+function Invoke-Bridge {
+    param([string]$Json)
+    Set-Content -Path $execOut -Value $Json -Encoding ASCII -NoNewline
+    Start-Process -FilePath $exe -ArgumentList "--exec-file=$execOut" -Wait -WindowStyle Hidden | Out-Null
+    return (Get-Content (Join-Path $env:TEMP 'curtain-exec.json') -Raw | ConvertFrom-Json)
+}
+
+function Get-Header([int]$ProcessId) {
+    $line = Invoke-Curtain @("--header=$ProcessId")
+    if ($line -match 'header=0x6374 build=(\d+) mask=0x([0-9A-Fa-f]+)') {
+        return [pscustomobject]@{ Present = $true; Build = [int]$Matches[1]; Mask = [Convert]::ToInt32($Matches[2], 16) }
+    }
+    return [pscustomobject]@{ Present = $false; Build = 0; Mask = 0 }
+}
+
+function Start-TestNotepad {
+    $proc = Start-Process notepad -PassThru
+    Start-Sleep -Milliseconds 1200
+
+    # Windows 11 记事本会先起一个引导进程，真正的窗口可能在另一个 pid 上。
+    $windowed = Get-Process notepad -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+    if ($windowed) { return $windowed }
+    return $proc
+}
+
+function Stop-TestNotepads {
+    Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+}
+
+function Get-Affinity([int]$ProcessId) {
+    $script:affinity = @()
+    [CtTest.U]::EnumWindows({
+            param($h, $l)
+            if ([CtTest.U]::IsWindowVisible($h)) {
+                $p = 0
+                [void][CtTest.U]::GetWindowThreadProcessId($h, [ref]$p)
+                if ($p -eq $ProcessId) {
+                    $a = 0
+                    [void][CtTest.U]::GetWindowDisplayAffinity($h, [ref]$a)
+                    $script:affinity += [int]$a
+                }
+            }
+            $true
+        }, [IntPtr]::Zero) | Out-Null
+
+    if ($script:affinity.Count -eq 0) { return 'no-window' }
+    return (($script:affinity | Select-Object -Unique) -join '/')
+}
+
+function Set-Rule([string]$Name, [string]$Value) {
+    $path = Join-Path $cfg $Name
+    Remove-Item $path -Recurse -Force -ErrorAction SilentlyContinue
+    if ($Value) {
+        New-Item -Path $path -Force | Out-Null
+        New-ItemProperty -Path $path -Name '1' -Value $Value -PropertyType String -Force | Out-Null
+    }
+}
+
+function Write-PidRule([int]$ProcessId) {
+    $path = Join-Path $cfg 'pid'
+    if (-not (Test-Path $path)) { New-Item -Path $path -Force | Out-Null }
+    New-ItemProperty -Path $path -Name ([string]$ProcessId) -Value $ProcessId -PropertyType DWord -Force | Out-Null
+}
+
+function Clear-PidRules {
+    Remove-Item (Join-Path $cfg 'pid') -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+if (-not (Test-Path $exe)) { throw "缺少控制台产物：$exe（先跑 tools\build-core.bat 与 dotnet build）" }
+
+Add-Type -Namespace CtTest -Name U -MemberDefinition @'
+[DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc cb, IntPtr p);
+public delegate bool EnumWindowsProc(IntPtr h, IntPtr p);
+[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+[DllImport("user32.dll")] public static extern int GetWindowThreadProcessId(IntPtr h, out int pid);
+[DllImport("user32.dll")] public static extern bool GetWindowDisplayAffinity(IntPtr h, out uint a);
+'@
+
+'=== T1 版本一致性 ==='
+$headerText = Get-Content (Join-Path $root 'ctapi\ctbuild.h') -Raw
+$headerBuild = [int]([regex]::Match($headerText, '#define\s+CT_BUILD_NUMBER\s+(\d+)')).Groups[1].Value
+$buildInfoText = Get-Content (Join-Path $root 'CurtainConsole\BuildInfo.g.cs') -Raw
+$consoleBuild = [int]([regex]::Match($buildInfoText, 'Number = (\d+)')).Groups[1].Value
+Check 'ctbuild.h 与控制台构建号一致' ($headerBuild -eq $consoleBuild) "header=$headerBuild console=$consoleBuild"
+
+'=== T2 UI 状态 JSON ==='
+$stateJson = Invoke-Curtain @('--state')
+$state = (Get-Content (Join-Path $env:TEMP 'curtain-state.json') -Raw | ConvertFrom-Json).result
+Check '状态 JSON 可解析' ($null -ne $state) 'ok'
+Check '载荷构建号来自 DLL' ($state.version.payloadBuild -eq $headerBuild) "payload=$($state.version.payloadBuild) header=$headerBuild"
+Check '进程按应用聚合' ($state.apps.Count -gt 0 -and ($state.apps | Where-Object { $_.instances.Count -ge 1 }).Count -eq $state.apps.Count) "apps=$($state.apps.Count)"
+
+'=== T3 改名门禁 ==='
+$gate = & pwsh -NoProfile -File (Join-Path $root 'tools\rename-gate.ps1') 2>&1 | Out-String
+Check '改名门禁 PASS' ($gate -match 'GATE:\s*PASS') (($gate -split "`n" | Select-Object -Last 1).Trim())
+
+'=== T4 hook 子集性能（自注入基准） ==='
+$benchNone = Invoke-Curtain @('--bench', '--mask=none', '--dir=C:\Windows\System32')
+$benchHide = Invoke-Curtain @('--bench', '--mask=1', '--dir=C:\Windows\System32')
+$benchObj = Invoke-Curtain @('--bench', '--mask=8', '--dir=C:\Windows\System32')
+
+function Get-BenchValue([string]$Line, [string]$Key) {
+    $m = [regex]::Match($Line, "$Key=(\d+)ms")
+    if ($m.Success) { return [int]$m.Groups[1].Value }
+    return -1
+}
+
+$noneAfter = Get-BenchValue $benchNone 'after'
+$hideAfter = Get-BenchValue $benchHide 'after'
+$objAfter = Get-BenchValue $benchObj 'after'
+$hideTotal = ("$benchHide").Trim()
+Check '只装隐藏 hook 时耗时接近基线' ($hideAfter -gt 0 -and $hideAfter -le [math]::Ceiling($noneAfter * 1.25)) $hideTotal
+Check '文件类 hook 才有额外开销' ($objAfter -gt $hideAfter) "objects=${objAfter}ms hide=${hideAfter}ms"
+
+'=== T5 PID 粒度隐藏 ==='
+# 用两个没有窗口的控制台进程做判据：记事本在 Win11 会把新实例并成标签页，同一个 pid 测不出"只隐藏其一"。
+Get-Process ping -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+$pingA = Start-Process ping -ArgumentList '-n', '120', '127.0.0.1' -PassThru -WindowStyle Hidden
+$pingB = Start-Process ping -ArgumentList '-n', '120', '127.0.0.1' -PassThru -WindowStyle Hidden
+Start-Sleep -Milliseconds 700
+$pidA = $pingA.Id
+$pidB = $pingB.Id
+
+Write-PidRule $pidA
+$probe = Invoke-Curtain @('--probe=ping')
+$seen = if ($probe -match 'after=\[([^\]]*)\]') { $Matches[1] -split ',' } else { @() }
+Check '只隐藏勾选的那个 PID' (($seen -notcontains "$pidA") -and ($seen -contains "$pidB")) $probe.Trim()
+
+Clear-PidRules
+$probe2 = Invoke-Curtain @('--probe=ping')
+$seen2 = if ($probe2 -match 'after=\[([^\]]*)\]') { $Matches[1] -split ',' } else { @() }
+Check '取消规则后恢复可见' ($seen2 -contains "$pidA") $probe2.Trim()
+Get-Process ping -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+
+'=== T6 版本/掩码校验 ==='
+Stop-TestNotepads
+Start-Sleep -Milliseconds 300
+$note = Start-TestNotepad
+$pidA = $note.Id
+
+$null = Invoke-Curtain @("--inject-pid=$pidA", '--mask=1')
+$h1 = Get-Header $pidA
+Check '注入记录掩码 0x1' ($h1.Present -and $h1.Mask -eq 1) "mask=$($h1.Mask) build=$($h1.Build)"
+$null = Invoke-Curtain @("--inject-pid=$pidA", '--mask=3')
+$h2 = Get-Header $pidA
+Check '掩码变化时自动重注' ($h2.Present -and $h2.Mask -eq 3) "mask=$($h2.Mask)"
+
+'=== T7 注入回滚 ==='
+# winlogon 是受保护进程：一定能打开失败（无权注入），用来触发"任一失败就回滚"。
+$winlogon = (Get-Process winlogon -ErrorAction SilentlyContinue | Select-Object -First 1).Id
+$before = Get-Header $pidA
+$rollback = Invoke-Bridge ('{"id":7,"cmd":"injectPids","args":{"pids":[' + $pidA + ',' + $winlogon + ']}}')
+$after = Get-Header $pidA
+$rolledBack = ($rollback.result.summary -match '回滚') -and ($after.Present -eq $false)
+Check '一个失败则回滚已成功的部分' $rolledBack "summary=$($rollback.result.summary) before=$($before.Present) after=$($after.Present)"
+
+'=== T8 窗口防截屏 ==='
+Set-Rule 'nocapture' $null
+$null = Invoke-Curtain @("--inject-pid=$pidA", '--mask=6')
+Set-Rule 'capture' 'notepad.exe'
+Start-Sleep -Seconds 3
+$affOn = Get-Affinity $pidA
+Set-Rule 'capture' $null
+Set-Rule 'nocapture' 'notepad.exe'
+Start-Sleep -Seconds 4
+$affOff = Get-Affinity $pidA
+Set-Rule 'nocapture' $null
+Check 'capture 覆盖 → 亲和性 17' ($affOn -match '17') "affinity=$affOn"
+Check 'nocapture 覆盖 → 亲和性 0' ($affOff -match '0') "affinity=$affOff"
+
+'=== T11 注入进程不再写诊断日志 ==='
+# ctconfig.c 里每 3 秒一次的文件写已经删掉：注入着的进程不应再让这个文件增长。
+$configLog = Join-Path $env:TEMP 'curtain-config.log'
+$sizeBefore = if (Test-Path $configLog) { (Get-Item $configLog).Length } else { -1 }
+Start-Sleep -Seconds 5
+$sizeAfter = if (Test-Path $configLog) { (Get-Item $configLog).Length } else { -1 }
+Check '注入进程不再写诊断日志' ($sizeBefore -eq $sizeAfter) "before=$sizeBefore after=$sizeAfter"
+
+'=== T9 清理与全机复位 ==='
+Stop-TestNotepads
+Clear-PidRules
+Set-Rule 'process_names' $null
+Set-Rule 'capture' $null
+Set-Rule 'nocapture' $null
+Set-Rule 'taskbar' $null
+
+$detach = Invoke-Curtain @('--detach-all')
+Start-Sleep -Milliseconds 800
+$scan = & pwsh -NoProfile -File (Join-Path $root 'tools\scan-injected.ps1') 2>&1 | Out-String
+Check '脱钩后全机 0 个 ct 头' ($scan -match '(?m)^none\s*$') $detach.Trim()
+
+if (-not $SkipUi) {
+    '=== T10 界面三档截图 ==='
+    & pwsh -NoProfile -File (Join-Path $root 'tools\ui-shots.ps1') | Out-Null
+
+    foreach ($width in 1440, 1024, 390) {
+        $png = Join-Path $root "shots\shot-$width.png"
+        $actual = -1
+        if (Test-Path $png) {
+            $bytes = [IO.File]::ReadAllBytes($png)
+            $actual = [int]$bytes[16] * 16777216 + [int]$bytes[17] * 65536 + [int]$bytes[18] * 256 + [int]$bytes[19]
+        }
+        # 截图带 40px 外框（iframe 包装），所以期望宽度是 width + 40
+        Check "截图宽度 $width" ($actual -eq ($width + 40)) "png=$actual"
+    }
+}
+
+''
+'=== 汇总 ==='
+$script:results | Format-Table -AutoSize
+"失败 $($script:failures) 项 / 共 $($script:results.Count) 项"
+if ($script:failures -gt 0) { exit 1 }

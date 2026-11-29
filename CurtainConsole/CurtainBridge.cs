@@ -1,0 +1,1399 @@
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text.Json.Nodes;
+using Microsoft.Win32;
+
+namespace Curtain;
+
+/// <summary>
+/// 控制台与载荷之间的唯一接口。
+/// 只走两条路：注册表配置键（读写）与只读查询（进程/窗口枚举、注入状态）。
+/// 不新增命名管道、不建监听端口。
+/// </summary>
+internal static class Bridge
+{
+    private const string ConfigSubKey = @"SOFTWARE\$7cconfig";
+    private const string HidePrefix = "$7c";
+
+    private static readonly (string Kind, string Label)[] Groups =
+    {
+        ("process_names", "进程名"),
+        ("paths", "文件路径"),
+        ("registry_paths", "注册表路径"),
+        ("service_names", "服务名"),
+        ("user_names", "用户名"),
+        ("tcp_local", "TCP 本地端口"),
+        ("tcp_remote", "TCP 远端端口"),
+        ("udp", "UDP 端口"),
+        ("startup", "启动项")
+    };
+
+    private static readonly string[] ObjectGroups =
+    {
+        "paths", "registry_paths", "service_names", "user_names",
+        "tcp_local", "tcp_remote", "udp", "startup"
+    };
+
+    // 常见程序的中文名，只用于显示；找不到就用去掉 .exe 的进程名。
+    private static readonly Dictionary<string, string> FriendlyNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["WeChat.exe"] = "微信",
+        ["Weixin.exe"] = "微信",
+        ["WeChatAppEx.exe"] = "微信小程序",
+        ["QQ.exe"] = "QQ",
+        ["msedge.exe"] = "Edge",
+        ["chrome.exe"] = "Chrome",
+        ["firefox.exe"] = "Firefox",
+        ["Code.exe"] = "VS Code",
+        ["devenv.exe"] = "Visual Studio",
+        ["notepad.exe"] = "记事本",
+        ["explorer.exe"] = "资源管理器",
+        ["Taskmgr.exe"] = "任务管理器",
+        ["WindowsTerminal.exe"] = "终端",
+        ["powershell.exe"] = "PowerShell",
+        ["pwsh.exe"] = "PowerShell 7",
+        ["cmd.exe"] = "命令提示符",
+        ["wps.exe"] = "WPS",
+        ["et.exe"] = "WPS 表格",
+        ["wpp.exe"] = "WPS 演示",
+        ["WINWORD.EXE"] = "Word",
+        ["EXCEL.EXE"] = "Excel",
+        ["POWERPNT.EXE"] = "PowerPoint",
+        ["Spotify.exe"] = "Spotify",
+        ["Discord.exe"] = "Discord",
+        ["Telegram.exe"] = "Telegram",
+        ["DingTalk.exe"] = "钉钉",
+        ["Feishu.exe"] = "飞书",
+        ["WXWork.exe"] = "企业微信",
+        ["Bilibili.exe"] = "哔哩哔哩",
+        ["CurtainConsole.exe"] = "Curtain 控制台"
+    };
+
+    private static readonly List<(string Time, string Text)> Log = new();
+
+    // 最近一次注入尝试的结局（pid → 三态标签）。界面用它解释"为什么这一行没生效"。
+    private static readonly Dictionary<int, string> LastInjection = new();
+
+    // 注入台账：界面只检查自己注入过的 pid，不再每次刷新扫全机（246 个进程 ≈ 40–60ms）。
+    private static readonly HashSet<int> Ledger = new();
+
+    // 正在后台注入的 pid：界面据此显示"处理中"，命令本身立刻返回。
+    private static readonly HashSet<int> Pending = new();
+
+    private static readonly object StateGate = new();
+    private static bool _seeded;
+
+    /// <summary>后台注入完成时触发；主窗口把它转发成 WebView 事件，界面再刷新一次。</summary>
+    public static event Action<string>? StateChanged;
+
+    /// <summary>
+    /// 无界面模式（--exec / --state）下设为 true：命令返回前等后台注入收尾。
+    /// GUI 保持 false，命令立即返回，结果通过 StateChanged 事件补上。
+    /// </summary>
+    public static bool WaitForPending { get; set; }
+
+    /// <summary>由主窗口在加载完成后写入，用于查询自身窗口亲和性。</summary>
+    public static IntPtr WindowHandle { get; set; }
+
+    /// <summary>热键开关变化时通知主窗口重新注册/注销。</summary>
+    public static Action<bool>? HotkeySettingsChanged { get; set; }
+
+    public static bool HotkeyEnabled => ReadDword("hotkey", 1) != 0;
+
+    /// <summary>热键动作：全部隐藏 / 全部恢复。返回给界面做 toast 的结果。</summary>
+    public static JsonObject ToggleHideAllFromHotkey() => ToggleHideAll(null);
+
+    private static string Dll64 => Path.Combine(AppContext.BaseDirectory, "payload", "ctcore-x64.dll");
+    private static string Dll32 => Path.Combine(AppContext.BaseDirectory, "payload", "ctcore-x86.dll");
+
+    // ------------------------------------------------------------------ 入口
+
+    public static string Handle(string json)
+    {
+        // 从 UI 线程同步等待 HandleAsync 会死锁（await 的续体排回 Dispatcher），
+        // 所以放到线程池上跑，那里没有 SynchronizationContext。
+        return Task.Run(() => HandleAsync(json)).GetAwaiter().GetResult();
+    }
+
+    public static async Task<string> HandleAsync(string json)
+    {
+        long id = 0;
+
+        try
+        {
+            var node = JsonNode.Parse(json)?.AsObject() ?? new JsonObject();
+            id = node["id"]?.GetValue<long>() ?? 0;
+            var command = node["cmd"]?.GetValue<string>() ?? "";
+            var args = node["args"] as JsonObject ?? new JsonObject();
+
+            // 枚举与注入都不快，放到后台线程，界面不会卡住。
+            var result = await Task.Run(() => Dispatch(command, args));
+
+            // 无界面模式：命令本身的注入已经被排到后台，进程退出前等它收尾。
+            if (WaitForPending) WaitForBackgroundWork();
+
+            return Envelope(id, result, null);
+        }
+        catch (Exception ex)
+        {
+            Logger.Write($"命令失败：{ex.Message}");
+            return Envelope(id, null, ex.Message);
+        }
+    }
+
+    private static void WaitForBackgroundWork()
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+
+        while (watch.ElapsedMilliseconds < 60000)
+        {
+            lock (StateGate)
+            {
+                if (Pending.Count == 0) return;
+            }
+
+            Thread.Sleep(50);
+        }
+    }
+
+    private static JsonObject Dispatch(string command, JsonObject args)
+    {
+        switch (command)
+        {
+            case "state":
+                return BuildState();
+
+            case "setHide":
+                return SetHide(args);
+
+            case "setHidePid":
+                return SetHidePid(args);
+
+            case "setCapture":
+                return SetCapture(args);
+
+            case "setTaskbar":
+                return SetTaskbar(args);
+
+            case "addRule":
+            {
+                var kind = args["kind"]?.GetValue<string>() ?? "";
+                var value = args["value"]?.GetValue<string>() ?? "";
+                if (value.Length > 0)
+                {
+                    WriteEntry(kind, value);
+                    AddLog($"新增规则 {kind} = {value}");
+
+                    if (ObjectGroups.Contains(kind))
+                    {
+                        // 对象类规则要靠文件/注册表/服务 hook 才看得到效果，注入观察者。
+                        SyncObservers(forceObjects: true);
+                    }
+                }
+                return Ok();
+            }
+
+            case "delRule":
+            {
+                var kind = args["kind"]?.GetValue<string>() ?? "";
+                var value = args["value"]?.GetValue<string>() ?? "";
+                DeleteEntry(kind, value);
+                AddLog($"移除规则 {kind} = {value}");
+                return Ok();
+            }
+
+            case "injectPids":
+            {
+                var pids = ReadIntArray(args["pids"]);
+                var summary = InjectPids(pids, Injector.FeatureHideProcess, "手动注入");
+                return new JsonObject { ["ok"] = true, ["summary"] = summary };
+            }
+
+            case "detachAll":
+            {
+                var (detached, failed) = Injector.DetachAll();
+                AddLog($"脱离全部注入：成功 {detached}，失败 {failed}");
+                return new JsonObject { ["ok"] = true, ["detached"] = detached, ["failed"] = failed };
+            }
+
+            case "restoreAll":
+                foreach (var (kind, _) in Groups) DeleteGroup(kind);
+                DeleteGroup("pid");
+                DeleteGroup("capture");
+                DeleteGroup("nocapture");
+                DeleteGroup("taskbar");
+                WriteDword("hidecapture", 0);
+                WriteDword("hidetaskbar", 0);
+                AddLog("已清空全部显式规则（注入仍在，重启即净）");
+                return Ok();
+
+            case "hideAll":
+                return ToggleHideAll(true);
+
+            case "showAll":
+                return ToggleHideAll(false);
+
+            case "toggleHideAll":
+                return ToggleHideAll(null);
+
+            case "exportLog":
+            {
+                var path = Logger.Export();
+                AddLog(path.Length > 0 ? $"日志已导出：{path}" : "日志导出失败");
+                return new JsonObject { ["ok"] = path.Length > 0, ["path"] = path };
+            }
+
+            case "openLogFolder":
+                try
+                {
+                    Directory.CreateDirectory(Logger.Folder);
+                    Process.Start(new ProcessStartInfo(Logger.Folder) { UseShellExecute = true });
+                }
+                catch { }
+                return Ok();
+
+            case "clearLog":
+                Log.Clear();
+                return Ok();
+
+            case "setHotkey":
+            {
+                var enabled = args["enabled"]?.GetValue<bool>() ?? true;
+                WriteDword("hotkey", enabled ? 1 : 0);
+                AddLog(enabled ? "已启用全局热键 Ctrl+Alt+H" : "已停用全局热键");
+                HotkeySettingsChanged?.Invoke(enabled);
+                return new JsonObject { ["ok"] = true, ["enabled"] = enabled };
+            }
+
+            default:
+                throw new InvalidOperationException($"未知命令：{command}");
+        }
+    }
+
+    // ------------------------------------------------------------------ 隐藏 / 采集 / 任务栏
+
+    private static JsonObject SetHide(JsonObject args)
+    {
+        var pids = ReadIntArray(args["pids"]);
+        var desired = args["desired"]?.GetValue<bool>() ?? false;
+        var summary = ApplyHide(pids, desired);
+        return new JsonObject { ["ok"] = true, ["summary"] = summary };
+    }
+
+    private static JsonObject SetHidePid(JsonObject args)
+    {
+        var pid = args["pid"]?.GetValue<int>() ?? 0;
+        var desired = args["desired"]?.GetValue<bool>() ?? false;
+        var summary = ApplyHide(new[] { pid }, desired);
+        return new JsonObject { ["ok"] = true, ["summary"] = summary };
+    }
+
+    /// <summary>按 pid 写隐藏规则（不再写进程名），注入/卸载放到后台线程，界面立刻就回。</summary>
+    private static string ApplyHide(IReadOnlyCollection<int> pids, bool desired)
+    {
+        if (pids.Count == 0) return "没有选中的进程";
+
+        var existing = ReadPidGroup();
+        var added = new List<int>();
+
+        foreach (var pid in pids)
+        {
+            if (desired)
+            {
+                if (!existing.Contains(pid)) added.Add(pid);
+                WritePidEntry(pid);
+            }
+            else
+            {
+                DeletePidEntry(pid);
+            }
+        }
+
+        AddLog(desired ? $"隐藏 {pids.Count} 个进程（按 PID）" : $"恢复 {pids.Count} 个进程");
+
+        if (desired)
+        {
+            // 只装进程隐藏所需的那一组 hook；窗口/采集能力按行上的其它开关单独决定。
+            var mask = Injector.FeatureHideProcess;
+            QueueInjection(pids, mask, "隐藏进程", added, onDone: () => SyncObservers(forceObjects: false));
+            return $"已隐藏 {pids.Count} 个进程（后台注入中）";
+        }
+
+        QueueWork(pids, () =>
+        {
+            var rules = ReadRules();
+            foreach (var pid in pids) ReconcilePid(pid, rules);
+        });
+
+        return $"已恢复 {pids.Count} 个进程（后台卸载中）";
+    }
+
+    /// <summary>
+    /// 后台注入一组 pid。命令立即返回，完成后通过 StateChanged 通知界面刷新。
+    /// 失败时按原语义回滚本次已成功的部分，并撤销本次新写的规则。
+    /// </summary>
+    private static void QueueInjection(IReadOnlyCollection<int> pids, int mask, string reason,
+        IReadOnlyCollection<int>? addedRules = null, Action? onDone = null)
+    {
+        var list = pids.Distinct().ToList();
+
+        lock (StateGate)
+        {
+            foreach (var pid in list) Pending.Add(pid);
+        }
+
+        _ = Task.Run(() =>
+        {
+            var failures = new List<string>();
+            var injected = 0;
+            var rolledBack = 0;
+
+            try
+            {
+                var (results, rollback) = Injector.InjectGroup(list, Dll64, Dll32, mask);
+                rolledBack = rollback;
+
+                foreach (var (pid, outcome) in results)
+                {
+                    AddLog($"{reason} PID {pid}：{outcome.Label}（{outcome.Detail}）");
+                    RememberOutcome(pid, outcome);
+
+                    if (outcome.Injected) injected++;
+                    else if (outcome.Status is InjectStatus.Unauthorized or InjectStatus.Protected
+                             or InjectStatus.Failed or InjectStatus.MissingPayload)
+                    {
+                        failures.Add($"{ProcessNameOf(pid)} {pid} {outcome.Label}");
+                    }
+
+                    lock (StateGate)
+                    {
+                        if (outcome.Injected) Ledger.Add(pid);
+                        else Ledger.Remove(pid);
+                    }
+                }
+
+                if (rolledBack > 0 && addedRules is not null)
+                {
+                    // 回滚时把这次新加的规则也撤掉，避免界面显示"已隐藏"但实际没生效。
+                    foreach (var pid in addedRules) DeletePidEntry(pid);
+                    AddLog($"{reason} 失败，已回滚 {rolledBack} 个进程并撤销新增规则");
+                }
+
+                onDone?.Invoke();
+            }
+            catch (Exception ex)
+            {
+                failures.Add(ex.Message);
+                AddLog($"{reason} 失败：{ex.Message}");
+            }
+            finally
+            {
+                lock (StateGate)
+                {
+                    foreach (var pid in list) Pending.Remove(pid);
+                }
+
+                InvalidateCaches();
+
+                var message = failures.Count > 0
+                    ? $"{reason}：{string.Join("、", failures.Take(3))}" + (rolledBack > 0 ? $"，已回滚 {rolledBack} 个" : string.Empty)
+                    : $"{reason}完成：成功 {injected} 个";
+
+                RaiseStateChanged(message);
+            }
+        });
+    }
+
+    /// <summary>后台做一次轻量状态对齐（例如取消隐藏后的卸载），完成后再通知界面。</summary>
+    private static void QueueWork(IReadOnlyCollection<int> pids, Action work)
+    {
+        var list = pids.Distinct().ToList();
+
+        lock (StateGate)
+        {
+            foreach (var pid in list) Pending.Add(pid);
+        }
+
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                work();
+            }
+            catch (Exception ex)
+            {
+                AddLog($"对齐失败：{ex.Message}");
+            }
+            finally
+            {
+                lock (StateGate)
+                {
+                    foreach (var pid in list) Pending.Remove(pid);
+                }
+
+                InvalidateCaches();
+                RaiseStateChanged("状态已更新");
+            }
+        });
+    }
+
+    private static void RaiseStateChanged(string message)
+    {
+        try
+        {
+            StateChanged?.Invoke(message);
+        }
+        catch
+        {
+            // 界面未就绪时忽略
+        }
+    }
+
+    private static JsonObject SetCapture(JsonObject args)
+    {
+        var name = args["name"]?.GetValue<string>() ?? "";
+        var desired = args["desired"]?.GetValue<bool>() ?? false;
+        var pids = ReadIntArray(args["pids"]);
+
+        if (name.Length == 0) return Ok();
+
+        // 覆盖写进对应子键，并把另一侧的同名条目删掉，保证"一行一个决定"。
+        if (desired)
+        {
+            WriteEntry("capture", name);
+            DeleteEntry("nocapture", name);
+        }
+        else
+        {
+            WriteEntry("nocapture", name);
+            DeleteEntry("capture", name);
+        }
+
+        AddLog($"{(desired ? "允许" : "取消")}防截屏 {name}");
+
+        var targets = pids.Count > 0 ? pids : PidsOf(name);
+        if (targets.Count > 0)
+        {
+            QueueWork(targets, () =>
+            {
+                var rules = ReadRules();
+                foreach (var pid in targets) ReconcilePid(pid, rules);
+            });
+        }
+
+        return Ok();
+    }
+
+    private static JsonObject SetTaskbar(JsonObject args)
+    {
+        var name = args["name"]?.GetValue<string>() ?? "";
+        var desired = args["desired"]?.GetValue<bool>() ?? false;
+        var pids = ReadIntArray(args["pids"]);
+
+        if (name.Length > 0)
+        {
+            if (desired) WriteEntry("taskbar", name);
+            else DeleteEntry("taskbar", name);
+
+            AddLog($"{(desired ? "隐藏" : "恢复")}任务栏 {name}");
+
+            var targets = pids.Count > 0 ? pids : PidsOf(name);
+            if (targets.Count > 0)
+            {
+                QueueWork(targets, () =>
+                {
+                    var rules = ReadRules();
+                    foreach (var pid in targets) ReconcilePid(pid, rules);
+                });
+            }
+        }
+
+        return Ok();
+    }
+
+    /// <summary>热键：全部隐藏 / 全部恢复。desired 为 null 时按当前状态取反。</summary>
+    private static JsonObject ToggleHideAll(bool? desired)
+    {
+        var pidRules = ReadPidGroup();
+        var nameRules = ReadGroup("process_names");
+        var isHidden = pidRules.Count > 0 || nameRules.Count > 0;
+
+        if (desired ?? !isHidden)
+        {
+            // 只挑"有可见窗口"的进程：系统服务、后台进程没有呈现需求，不必碰。
+            // 再排除外壳/系统宿主/宿主进程：把它们隐藏掉会让任务栏与开始菜单整体消失。
+            var targets = Process.GetProcesses()
+                .Where(p => !Injector.IsBulkExcluded(SafeName(p)) && p.Id != Environment.ProcessId)
+                .Where(p => CountWindowsOf(p.Id) > 0)
+                .Select(p => p.Id)
+                .ToList();
+
+            if (targets.Count == 0)
+            {
+                return new JsonObject { ["ok"] = true, ["hidden"] = false, ["count"] = 0, ["summary"] = "没有带窗口的进程" };
+            }
+
+            // 批量操作不回滚：一个受保护进程不该让整个热键失效；成功的部分保留并如实报告。
+            // 目标只装进程隐藏 hook；窗口过滤由观察者（explorer）承担。
+            var mask = Injector.FeatureHideProcess;
+            var (results, _) = Injector.InjectGroup(targets, Dll64, Dll32, mask, rollbackOnFailure: false);
+
+            var ok = results.Where(r => r.Outcome.Injected).Select(r => r.Pid).ToList();
+            var failed = results.Where(r => !r.Outcome.Injected).ToList();
+
+            foreach (var pid in ok) WritePidEntry(pid);
+
+            SyncObservers(forceObjects: false);
+
+            AddLog($"热键：全部隐藏（成功 {ok.Count} / 共 {targets.Count}）");
+            foreach (var (pid, outcome) in failed) AddLog($"热键隐藏跳过 PID {pid}：{outcome.Label}");
+
+            var summary = failed.Count == 0
+                ? $"成功 {ok.Count} 个"
+                : $"成功 {ok.Count} 个，{failed.Count} 个未隐藏（{string.Join("、", failed.Take(3).Select(f => f.Outcome.Label))}）";
+
+            return new JsonObject { ["ok"] = true, ["hidden"] = true, ["count"] = ok.Count, ["summary"] = summary };
+        }
+        else
+        {
+            DeleteGroup("pid");
+            DeleteGroup("process_names");
+            AddLog("热键：全部恢复");
+            return new JsonObject { ["ok"] = true, ["hidden"] = false, ["count"] = 0, ["summary"] = "隐藏规则已清空" };
+        }
+    }
+
+    // ------------------------------------------------------------------ 注入与掩码
+
+    /// <summary>按规则算出某进程需要哪些 hook 组。</summary>
+    private static int MaskFor(bool hide, bool window, bool objects)
+    {
+        var mask = 0;
+        if (hide) mask |= Injector.FeatureHideProcess;
+        if (window) mask |= Injector.FeatureHideWindow | Injector.FeatureHideCapture;
+        if (objects) mask |= Injector.FeatureHideObjects;
+        return mask;
+    }
+
+    private static int DesiredMaskFor(int pid, string processName, RuleSnapshot rules)
+    {
+        var hide = rules.PidRules.Contains(pid) ||
+                   rules.NameRules.Contains(processName, StringComparer.OrdinalIgnoreCase);
+
+        // 窗口/采集能力只在真的需要时才装：显式 capture/nocapture 覆盖、taskbar 规则或全局模式。
+        var window = rules.CaptureMode == 2
+                     || (rules.CaptureMode == 1 && hide)
+                     || rules.CaptureNames.Contains(processName, StringComparer.OrdinalIgnoreCase)
+                     || rules.NoCaptureNames.Contains(processName, StringComparer.OrdinalIgnoreCase)
+                     || rules.TaskbarMode
+                     || rules.TaskbarNames.Contains(processName, StringComparer.OrdinalIgnoreCase);
+
+        return MaskFor(hide, window, rules.HasObjectRules);
+    }
+
+    /// <summary>一次命令只读一遍规则，避免 per-pid 反复打开注册表子键。</summary>
+    private sealed record RuleSnapshot(
+        List<int> PidRules,
+        List<string> NameRules,
+        List<string> CaptureNames,
+        List<string> NoCaptureNames,
+        List<string> TaskbarNames,
+        int CaptureMode,
+        bool TaskbarMode,
+        bool HasObjectRules)
+    {
+        public bool HasHideRules => PidRules.Count > 0 || NameRules.Count > 0;
+
+        public bool HasWindowRules => CaptureMode != 0 || TaskbarMode || TaskbarNames.Count > 0 ||
+                                      CaptureNames.Count > 0 || NoCaptureNames.Count > 0;
+    }
+
+    private static RuleSnapshot ReadRules()
+    {
+        var captureMode = ReadDword("hidecapture", 0);
+        var taskbarMode = ReadDword("hidetaskbar", 0) != 0;
+
+        return new RuleSnapshot(
+            ReadPidGroup(),
+            ReadGroup("process_names"),
+            ReadGroup("capture"),
+            ReadGroup("nocapture"),
+            ReadGroup("taskbar"),
+            captureMode,
+            taskbarMode,
+            ObjectGroups.Any(kind => ReadGroup(kind).Count > 0));
+    }
+
+    /// <summary>把单个进程的注入状态对齐到当前规则：不需要任何 hook 就卸掉，需要就补上。</summary>
+    private static void ReconcilePid(int pid, RuleSnapshot rules)
+    {
+        if (pid <= 0 || pid == Environment.ProcessId) return;
+
+        var name = ProcessNameOf(pid);
+        var mask = DesiredMaskFor(pid, name, rules);
+
+        if (mask == 0)
+        {
+            if (Injector.DetachOne(pid)) AddLog($"PID {pid} 不再需要 hook，已脱离");
+            return;
+        }
+
+        var outcome = Injector.InjectOne(pid, Dll64, Dll32, mask);
+        AddLog($"PID {pid} 注入对齐（mask=0x{mask:X}）：{outcome.Label}");
+
+        lock (StateGate)
+        {
+            if (outcome.Injected) Ledger.Add(pid); else Ledger.Remove(pid);
+        }
+    }
+
+    /// <summary>观察者：explorer 渲染 Alt-Tab/任务栏，任务管理器枚举进程；它们不注入就看不到隐藏效果。</summary>
+    private static void SyncObservers(bool forceObjects)
+    {
+        var rules = ReadRules();
+        var hideRules = rules.HasHideRules;
+        var objects = forceObjects || rules.HasObjectRules;
+
+        if (!hideRules && !objects) return;
+
+        // 观察者只要"看得见隐藏结果"：进程枚举 + 窗口列表过滤；不需要采集维护能力。
+        var mask = 0;
+        if (hideRules) mask |= Injector.FeatureHideProcess | Injector.FeatureHideWindow;
+        if (objects) mask |= Injector.FeatureHideObjects;
+
+        foreach (var observer in new[] { "explorer", "Taskmgr" })
+        {
+            foreach (var process in Process.GetProcessesByName(observer))
+            {
+                try
+                {
+                    var outcome = Injector.InjectOne(process.Id, Dll64, Dll32, mask);
+                    if (outcome.Status != InjectStatus.AlreadyCurrent)
+                    {
+                        AddLog($"注入观察者 {observer}（{process.Id}）：{outcome.Label}（{outcome.Detail}）");
+                    }
+
+                    lock (StateGate)
+                    {
+                        if (outcome.Injected) Ledger.Add(process.Id);
+                    }
+                }
+                finally
+                {
+                    process.Dispose();
+                }
+            }
+        }
+    }
+
+    private static string InjectPids(IEnumerable<int> pids, int mask, string reason)
+    {
+        var (results, rolledBack) = Injector.InjectGroup(pids, Dll64, Dll32, mask);
+
+        foreach (var (pid, outcome) in results)
+        {
+            AddLog($"{reason} PID {pid}：{outcome.Label}（{outcome.Detail}）");
+            RememberOutcome(pid, outcome);
+        }
+
+        if (rolledBack > 0) AddLog($"{reason} 有失败，已回滚 {rolledBack} 个已注入进程");
+
+        var ok = results.Count(r => r.Outcome.Injected);
+        var rollbackText = rolledBack > 0 ? $"，已回滚 {rolledBack} 个" : string.Empty;
+        return $"成功 {ok} / 共 {results.Count}{rollbackText}";
+    }
+
+    // ------------------------------------------------------------------ 状态
+
+    private static Dictionary<int, CtHeader>? _injectedCache;
+    private static DateTime _injectedAt = DateTime.MinValue;
+
+    private static Dictionary<int, CtHeader> GetInjected()
+    {
+        if (_injectedCache is not null && (DateTime.UtcNow - _injectedAt).TotalSeconds < 2) return _injectedCache;
+
+        List<int>? targets;
+
+        lock (StateGate)
+        {
+            targets = Ledger.ToList();
+        }
+
+        // 第一次刷新做一次全机扫描：认领本进程启动前就存在的注入（例如上次控制台留下的）。
+        // 之后只检查台账里的 pid，避免每次点击都扫 246 个进程（约 40–60ms）。
+        if (!_seeded || targets.Count == 0)
+        {
+            var all = Injector.ReadInjected();
+            lock (StateGate)
+            {
+                Ledger.Clear();
+                foreach (var pid in all.Keys) Ledger.Add(pid);
+            }
+
+            _seeded = true;
+            _injectedCache = all;
+            _injectedAt = DateTime.UtcNow;
+            return all;
+        }
+
+        var map = Injector.ReadInjected(targets);
+
+        lock (StateGate)
+        {
+            // 台账里不再有 header 的 pid 说明已经被卸载/进程退出，移出台账。
+            foreach (var pid in targets)
+            {
+                if (!map.ContainsKey(pid)) Ledger.Remove(pid);
+            }
+        }
+
+        _injectedCache = map;
+        _injectedAt = DateTime.UtcNow;
+        return map;
+    }
+
+    private static Dictionary<int, List<WindowInfo>>? _windowCache;
+    private static DateTime _windowAt = DateTime.MinValue;
+
+    private readonly record struct WindowInfo(string Title, bool Visible);
+
+    private static Dictionary<int, List<WindowInfo>> GetWindows()
+    {
+        if (_windowCache is not null && (DateTime.UtcNow - _windowAt).TotalSeconds < 3) return _windowCache;
+
+        _windowCache = EnumerateWindows();
+        _windowAt = DateTime.UtcNow;
+        return _windowCache;
+    }
+
+    private static JsonObject BuildState()
+    {
+        var config = new JsonObject
+        {
+            ["hidecapture"] = ReadDword("hidecapture", 0),
+            ["hidetaskbar"] = ReadDword("hidetaskbar", 0),
+            ["hotkey"] = ReadDword("hotkey", 1)
+        };
+
+        var captureMode = config["hidecapture"]!.GetValue<int>();
+        var taskbarMode = config["hidetaskbar"]!.GetValue<int>() != 0;
+
+        // 规则一次性读进来：原先每个进程都会重新打开 process_names / capture / nocapture 子键，
+        // 一次刷新约 900 次注册表组读。
+        var rules = ReadRules();
+        var hiddenPids = rules.PidRules;
+        var hiddenNames = rules.NameRules;
+        var captureNames = rules.CaptureNames;
+        var noCaptureNames = rules.NoCaptureNames;
+        var taskbarNames = rules.TaskbarNames;
+        var windows = GetWindows();
+
+        // 进程列表只枚举一次，后面的注入检查与自检都用它。
+        var processes = Process.GetProcesses();
+        var listedPids = new List<int>(processes.Length);
+
+        foreach (var process in processes)
+        {
+            try
+            {
+                listedPids.Add(process.Id);
+            }
+            catch
+            {
+                // 读不到 pid 的进程直接跳过。
+            }
+        }
+
+        var injected = GetInjected();
+        var groups = new Dictionary<string, List<Instance>>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var process in processes)
+        {
+            string name;
+            int pid;
+
+            try
+            {
+                name = process.ProcessName + ".exe";
+                pid = process.Id;
+            }
+            catch
+            {
+                // 受保护进程可能连名字都读不到，跳过而不是让整页失败。
+                continue;
+            }
+            finally
+            {
+                process.Dispose();
+            }
+
+            if (pid == Environment.ProcessId) continue;
+
+            var hidden = hiddenPids.Contains(pid) || hiddenNames.Contains(name, StringComparer.OrdinalIgnoreCase);
+            var overrideState = captureNames.Contains(name, StringComparer.OrdinalIgnoreCase) ? "on"
+                : noCaptureNames.Contains(name, StringComparer.OrdinalIgnoreCase) ? "off"
+                : null;
+
+            var capture = overrideState == "on"
+                          || (overrideState is null && (captureMode == 2 || (captureMode == 1 && hidden)));
+
+            var taskbar = taskbarMode || taskbarNames.Contains(name, StringComparer.OrdinalIgnoreCase);
+
+            var owned = windows.TryGetValue(pid, out var list) ? list : new List<WindowInfo>();
+            var visible = owned.Where(w => w.Visible).ToList();
+            var title = visible.Select(w => w.Title).FirstOrDefault(t => t.Length > 0) ?? string.Empty;
+
+            var header = injected.TryGetValue(pid, out var h) ? h : default;
+            var injectState = !header.Present ? "none"
+                : header.Build == Injector.PayloadBuild ? "current"
+                : "stale";
+
+            var instance = new Instance(pid, title, visible.Count, hidden, taskbar, capture, overrideState, injectState, header.Build, header.Mask,
+                LastInjection.TryGetValue(pid, out var lastResult) ? lastResult : null);
+
+            if (!groups.TryGetValue(name, out var bucket))
+            {
+                bucket = new List<Instance>();
+                groups[name] = bucket;
+            }
+
+            bucket.Add(instance);
+        }
+
+        var apps = new JsonArray();
+
+        foreach (var (name, instances) in groups.OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            instances.Sort((a, b) => a.Pid.CompareTo(b.Pid));
+
+            var hiddenCount = instances.Count(i => i.Hidden);
+            var captureCount = instances.Count(i => i.Capture);
+            var taskbarCount = instances.Count(i => i.Taskbar);
+            var currentCount = instances.Count(i => i.InjectState == "current");
+            var staleCount = instances.Count(i => i.InjectState == "stale");
+            var failureLabels = instances.Select(i => i.LastResult)
+                .Where(x => !string.IsNullOrEmpty(x))
+                .Distinct()
+                .ToList();
+
+            var instanceArray = new JsonArray();
+            foreach (var i in instances)
+            {
+                instanceArray.Add(new JsonObject
+                {
+                    ["pid"] = i.Pid,
+                    ["title"] = i.Title,
+                    ["windows"] = i.Windows,
+                    ["hidden"] = i.Hidden,
+                    ["capture"] = i.Capture,
+                    ["taskbar"] = i.Taskbar,
+                    ["captureOverride"] = i.CaptureOverride,
+                    ["injectState"] = i.InjectState,
+                    ["build"] = i.Build,
+                    ["mask"] = i.Mask,
+                    ["lastResult"] = i.LastResult
+                });
+            }
+
+            apps.Add(new JsonObject
+            {
+                ["key"] = name,
+                ["display"] = FriendlyNames.TryGetValue(name, out var friendly) ? friendly : Path.GetFileNameWithoutExtension(name),
+                ["name"] = name,
+                ["pids"] = new JsonArray(instances.Select(i => (JsonNode)JsonValue.Create(i.Pid)).ToArray()),
+                ["instances"] = instanceArray,
+                ["count"] = instances.Count,
+                ["windows"] = instances.Sum(i => i.Windows),
+                ["hiddenCount"] = hiddenCount,
+                ["captureCount"] = captureCount,
+                ["taskbarCount"] = taskbarCount,
+                ["hidden"] = hiddenCount == instances.Count,
+                ["capture"] = captureCount == instances.Count,
+                ["taskbar"] = taskbarCount == instances.Count,
+                ["injectedCurrent"] = currentCount,
+                ["injectedStale"] = staleCount,
+                ["injectLabel"] = currentCount == instances.Count ? "已注入"
+                    : staleCount > 0 ? "已注入（旧版）"
+                    : currentCount > 0 ? $"已注入 {currentCount}/{instances.Count}"
+                    : failureLabels.Count > 0 ? string.Join(" / ", failureLabels.Take(2))
+                    : "未注入"
+            });
+        }
+
+        var objectEntries = new JsonArray();
+        foreach (var (kind, label) in Groups)
+        {
+            var items = new JsonArray();
+            foreach (var item in ReadGroup(kind))
+            {
+                items.Add(new JsonObject { ["name"] = item, ["meta"] = label });
+            }
+
+            objectEntries.Add(new JsonObject
+            {
+                ["kind"] = kind,
+                ["label"] = label,
+                ["items"] = items
+            });
+        }
+
+        var log = new JsonArray();
+        foreach (var (time, text) in Log.Take(100))
+        {
+            log.Add(new JsonObject { ["time"] = time, ["text"] = text });
+        }
+
+        return new JsonObject
+        {
+            ["preview"] = false,
+            ["version"] = new JsonObject
+            {
+                ["version"] = BuildInfo.Version,
+                ["build"] = BuildInfo.Number,
+                ["payloadBuild"] = Injector.PayloadBuild,
+                ["time"] = BuildInfo.BuildTime,
+                ["display"] = BuildInfo.Display
+            },
+            ["config"] = config,
+            ["apps"] = apps,
+            ["injected"] = injected.Count,
+            ["injectedStale"] = injected.Values.Count(h => h.Build != Injector.PayloadBuild),
+            ["pending"] = PendingArray(),
+            ["objects"] = objectEntries,
+            ["selfcheck"] = BuildSelfCheck(injected.Count, listedPids.Count),
+            ["log"] = log,
+            ["paths"] = new JsonObject
+            {
+                ["config"] = @"HKLM\" + ConfigSubKey,
+                ["log"] = Logger.TodayFile,
+                ["logFolder"] = Logger.Folder
+            }
+        };
+    }
+
+    private sealed record Instance(
+        int Pid,
+        string Title,
+        int Windows,
+        bool Hidden,
+        bool Taskbar,
+        bool Capture,
+        string? CaptureOverride,
+        string InjectState,
+        ushort Build,
+        ushort Mask,
+        string? LastResult);
+
+    private static JsonArray BuildSelfCheck(int injectedCount, int processCount)
+    {
+        var rows = new JsonArray();
+
+        void Add(string name, string expected, string actualValue, string verdict)
+        {
+            rows.Add(new JsonObject
+            {
+                ["name"] = name,
+                ["expected"] = expected,
+                ["actual"] = actualValue,
+                ["verdict"] = verdict
+            });
+        }
+
+        Add("载荷版本", $"构建 {Injector.PayloadBuild}",
+            $"{BuildInfo.Version} · 控制台 {BuildInfo.Number} / 载荷 {Injector.PayloadBuild}", "pass");
+
+        Add("注入模式", "按需注入（无常驻服务）", $"已注入 {injectedCount} 个进程", "pass");
+
+        var keyReadable = TryOpenConfig(out var key);
+        key?.Dispose();
+        Add("配置键可读", @"HKLM\" + ConfigSubKey, keyReadable ? "可读" : "不存在或无权限",
+            keyReadable ? "pass" : "fail");
+
+        var build = Environment.OSVersion.Version.Build;
+        Add("窗口亲和性 API 支持", "build ≥ 19041", build.ToString(), build >= 19041 ? "pass" : "fail");
+
+        var actual = CountProcessesWithNtGetNextProcess();
+        Add("进程视图交叉验证", "NtGetNextProcess ≥ 枚举结果",
+            $"枚举 {processCount} · NtGetNextProcess {actual}",
+            actual >= processCount ? "pass" : "unknown");
+
+        var affinity = QueryOwnAffinity();
+        Add("控制台自身窗口亲和性", "控制台不注入自身，此项仅供参考",
+            affinity < 0 ? "无法查询" : affinity.ToString(), "unknown");
+
+        Add("日志落盘", Logger.Folder, File.Exists(Logger.TodayFile) ? "已写入" : "尚无日志",
+            Directory.Exists(Logger.Folder) ? "pass" : "unknown");
+
+        Add("全局热键", "Ctrl+Alt+H（可关）", ReadDword("hotkey", 1) == 1 ? "已启用" : "已停用", "pass");
+
+        return rows;
+    }
+
+    private static int QueryOwnAffinity()
+    {
+        if (WindowHandle == IntPtr.Zero) return -1;
+        return GetWindowDisplayAffinity(WindowHandle, out var affinity) ? (int)affinity : -1;
+    }
+
+    // ------------------------------------------------------------------ 窗口枚举
+
+    private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowTextW(IntPtr hwnd, System.Text.StringBuilder text, int count);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowTextLengthW(IntPtr hwnd);
+
+    private static Dictionary<int, List<WindowInfo>> EnumerateWindows()
+    {
+        var result = new Dictionary<int, List<WindowInfo>>();
+
+        EnumWindows((hwnd, _) =>
+        {
+            GetWindowThreadProcessId(hwnd, out var pid);
+            if (pid == 0) return true;
+
+            var visible = IsWindowVisible(hwnd);
+            var length = GetWindowTextLengthW(hwnd);
+            var title = string.Empty;
+
+            if (length > 0)
+            {
+                var builder = new System.Text.StringBuilder(Math.Min(length + 1, 256));
+                GetWindowTextW(hwnd, builder, builder.Capacity);
+                title = builder.ToString().Trim();
+            }
+
+            var key = (int)pid;
+            if (!result.TryGetValue(key, out var list))
+            {
+                list = new List<WindowInfo>();
+                result[key] = list;
+            }
+
+            list.Add(new WindowInfo(title, visible));
+            return true;
+        }, IntPtr.Zero);
+
+        return result;
+    }
+
+    private static int CountWindowsOf(int pid)
+    {
+        var windows = GetWindows();
+        return windows.TryGetValue(pid, out var list) ? list.Count(w => w.Visible) : 0;
+    }
+
+    // ------------------------------------------------------------------ 注册表
+
+    private static RegistryKey? OpenConfig(bool writable)
+    {
+        var baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+        return baseKey.OpenSubKey(ConfigSubKey, writable);
+    }
+
+    private static bool TryOpenConfig(out RegistryKey? key)
+    {
+        key = OpenConfig(false);
+        return key is not null;
+    }
+
+    private static int ReadDword(string name, int fallback)
+    {
+        using var key = OpenConfig(false);
+        var value = key?.GetValue(name);
+        return value is int number ? number : fallback;
+    }
+
+    private static void WriteDword(string name, int value)
+    {
+        using var key = OpenConfig(true) ?? CreateConfig();
+        key?.SetValue(name, value, RegistryValueKind.DWord);
+        InvalidateCaches();
+    }
+
+    private static RegistryKey CreateConfig()
+    {
+        var baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+        return baseKey.CreateSubKey(ConfigSubKey, true);
+    }
+
+    private static List<string> ReadGroup(string kind)
+    {
+        var result = new List<string>();
+        using var key = OpenConfig(false);
+        using var group = key?.OpenSubKey(kind);
+        if (group is null) return result;
+
+        foreach (var name in group.GetValueNames())
+        {
+            // 约定：条目是 REG_SZ 的**值数据**，值名只是索引。
+            if (group.GetValue(name) is string item && item.Length > 0) result.Add(item);
+        }
+
+        return result;
+    }
+
+    private static List<int> ReadPidGroup()
+    {
+        var result = new List<int>();
+        using var key = OpenConfig(false);
+        using var group = key?.OpenSubKey("pid");
+        if (group is null) return result;
+
+        foreach (var name in group.GetValueNames())
+        {
+            if (group.GetValue(name) is int pid && pid > 0) result.Add(pid);
+        }
+
+        return result;
+    }
+
+    private static void WriteEntry(string kind, string value)
+    {
+        using var key = OpenConfig(true) ?? CreateConfig();
+        using var group = key?.CreateSubKey(kind, true);
+        if (group is null) return;
+
+        // 同名条目只保留一条。
+        foreach (var name in group.GetValueNames())
+        {
+            if (group.GetValue(name) is string item && item == value) return;
+        }
+
+        var index = 0;
+        while (group.GetValue(index.ToString()) is not null) index++;
+        group.SetValue(index.ToString(), value, RegistryValueKind.String);
+        InvalidateCaches();
+    }
+
+    private static void WritePidEntry(int pid)
+    {
+        if (ReadPidGroup().Contains(pid)) return;
+
+        using var key = OpenConfig(true) ?? CreateConfig();
+        using var group = key?.CreateSubKey("pid", true);
+        if (group is null) return;
+
+        var index = 0;
+        while (group.GetValue(index.ToString()) is not null) index++;
+        group.SetValue(index.ToString(), pid, RegistryValueKind.DWord);
+        InvalidateCaches();
+    }
+
+    private static void DeletePidEntry(int pid)
+    {
+        using var key = OpenConfig(true);
+        using var group = key?.OpenSubKey("pid", true);
+        if (group is null) return;
+
+        foreach (var name in group.GetValueNames())
+        {
+            if (group.GetValue(name) is int item && item == pid)
+            {
+                group.DeleteValue(name, false);
+                break;
+            }
+        }
+
+        InvalidateCaches();
+    }
+
+    private static void DeleteEntry(string kind, string value)
+    {
+        using var key = OpenConfig(true);
+        using var group = key?.OpenSubKey(kind, true);
+        if (group is null) return;
+
+        foreach (var name in group.GetValueNames())
+        {
+            if (group.GetValue(name) is string item && item == value)
+            {
+                group.DeleteValue(name, false);
+                break;
+            }
+        }
+
+        InvalidateCaches();
+    }
+
+    private static void DeleteGroup(string kind)
+    {
+        using var key = OpenConfig(true);
+        key?.DeleteSubKeyTree(kind, false);
+        InvalidateCaches();
+    }
+
+    private static void InvalidateCaches()
+    {
+        // 只丢注入态缓存：窗口列表与规则无关，写规则不该让它重算（EnumWindows 每次约 1.5ms，
+        // 而且一次刷新还会被状态 JSON 再读一遍）。
+        _injectedCache = null;
+    }
+
+    private static JsonArray PendingArray()
+    {
+        var array = new JsonArray();
+        lock (StateGate)
+        {
+            foreach (var pid in Pending) array.Add(pid);
+        }
+
+        return array;
+    }
+
+    // ------------------------------------------------------------------ 小工具
+
+    private static bool HasObjectRules() =>
+        ObjectGroups.Any(kind => ReadGroup(kind).Count > 0);
+
+    private static List<int> PidsOf(string processName)
+    {
+        var bare = Path.GetFileNameWithoutExtension(processName);
+
+        try
+        {
+            return Process.GetProcessesByName(bare).Select(p =>
+            {
+                var id = p.Id;
+                p.Dispose();
+                return id;
+            }).ToList();
+        }
+        catch
+        {
+            return new List<int>();
+        }
+    }
+
+    private static string ProcessNameOf(int pid)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            return process.ProcessName + ".exe";
+        }
+        catch
+        {
+            return $"pid-{pid}";
+        }
+    }
+
+    private static string SafeName(Process process)
+    {
+        try
+        {
+            return process.ProcessName;
+        }
+        catch
+        {
+            return string.Empty;
+        }
+    }
+
+    private static List<int> ReadIntArray(JsonNode? node)
+    {
+        if (node is not JsonArray array) return new List<int>();
+
+        var result = new List<int>();
+        foreach (var item in array)
+        {
+            try
+            {
+                var value = item?.GetValue<int>() ?? 0;
+                if (value > 0) result.Add(value);
+            }
+            catch
+            {
+                // 非数字项忽略。
+            }
+        }
+
+        return result;
+    }
+
+    private static void AddLog(string text)
+    {
+        Log.Insert(0, (DateTime.Now.ToString("HH:mm:ss"), text));
+        if (Log.Count > 200) Log.RemoveAt(Log.Count - 1);
+        Logger.Write(text);
+    }
+
+    /// <summary>记住最近一次失败的注入结局，界面据此在行上显示"无权注入 / 受保护"。</summary>
+    private static void RememberOutcome(int pid, InjectOutcome outcome)
+    {
+        if (outcome.Injected)
+        {
+            LastInjection.Remove(pid);
+            return;
+        }
+
+        LastInjection[pid] = outcome.Label;
+    }
+
+    private static JsonObject Ok() => new() { ["ok"] = true };
+
+    private static string Envelope(long id, JsonNode? result, string? error) => new JsonObject
+    {
+        ["id"] = id,
+        ["result"] = result,
+        ["error"] = error
+    }.ToJsonString();
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ServiceStatus
+    {
+        public uint ServiceType;
+        public uint CurrentState;
+        public uint ControlsAccepted;
+        public uint Win32ExitCode;
+        public uint ServiceSpecificExitCode;
+        public uint CheckPoint;
+        public uint WaitHint;
+    }
+
+    [DllImport("ntdll.dll")]
+    private static extern int NtGetNextProcess(IntPtr handle, uint access, uint flags, uint options, out IntPtr next);
+
+    [DllImport("ntdll.dll")]
+    private static extern int NtClose(IntPtr handle);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool GetWindowDisplayAffinity(IntPtr hwnd, out uint affinity);
+
+    private static int CountProcessesWithNtGetNextProcess()
+    {
+        const uint queryLimited = 0x1000;
+
+        var count = 0;
+        var handle = IntPtr.Zero;
+
+        try
+        {
+            while (NtGetNextProcess(handle, queryLimited, 0, 0, out var next) == 0)
+            {
+                if (handle != IntPtr.Zero) NtClose(handle);
+                handle = next;
+                count++;
+                if (count > 10000) break;
+            }
+        }
+        finally
+        {
+            if (handle != IntPtr.Zero) NtClose(handle);
+        }
+
+        return count;
+    }
+}
