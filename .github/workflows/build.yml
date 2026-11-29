@@ -30,9 +30,18 @@ jobs:
       - name: 构建载荷（x64/x86）
         shell: pwsh
         run: |
-          # 本机固定 v145（VS18 BuildTools）；CI 的 VS2022 只有 v143，用属性覆盖。
-          msbuild ctcore-x64\ctcore-x64.vcxproj -p:Configuration=Release -p:Platform=x64 -p:PlatformToolset=v143 -p:TrackFileAccess=false -m
-          msbuild ctcore-x86\ctcore-x86.vcxproj -p:Configuration=Release -p:Platform=Win32 -p:PlatformToolset=v143 -p:TrackFileAccess=false -m
+          # 本机固定 v145（VS18 BuildTools）；CI 的 VS 只有 v143，用属性覆盖。
+          # 跳过 post-build 的 Stager 打包：那一步要 .NET 10 的 BuildTask.exe，CI 上没有，
+          # 产物只需要两个 DLL，构建完自己收集到 $Build。
+          msbuild ctcore-x64\ctcore-x64.vcxproj -p:Configuration=Release -p:Platform=x64 -p:PlatformToolset=v143 -p:TrackFileAccess=false -p:CurtainSkipPostBuild=true -m
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          msbuild ctcore-x86\ctcore-x86.vcxproj -p:Configuration=Release -p:Platform=Win32 -p:PlatformToolset=v143 -p:TrackFileAccess=false -p:CurtainSkipPostBuild=true -m
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          New-Item -ItemType Directory -Path '$Build' -Force | Out-Null
+          Copy-Item 'ctcore-x64\Release\ctcore-x64.dll' '$Build\' -Force
+          Copy-Item 'ctcore-x86\Release\ctcore-x86.dll' '$Build\' -Force
+          Get-ChildItem '$Build' | Select-Object Name, Length
 
       - name: 构建控制台
         shell: pwsh

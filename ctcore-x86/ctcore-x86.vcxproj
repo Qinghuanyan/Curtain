@@ -59,7 +59,7 @@
       <ImageHasSafeExceptionHandlers>false</ImageHasSafeExceptionHandlers>
     </Link>
     <PostBuildEvent>
-      <Command>mkdir "$(SolutionDir)$Build"
+      <Command Condition="'$(CurtainSkipPostBuild)' != 'true' and '$(SolutionDir)' != ''">mkdir "$(SolutionDir)$Build"
 xcopy /Y "$(TargetPath)" "$(SolutionDir)$Build"
 echo F|xcopy /I /Y "$(TargetPath)" "$(SolutionDir)Stager\Resources\$(TargetName).dll"
 "$(SolutionDir)BuildTask\bin\$(Configuration)\net10.0-windows\BuildTask.exe" "$(SolutionDir)Stager\Resources\$(TargetName).dll" -compress -encrypt</Command>
