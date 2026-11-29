@@ -38,9 +38,16 @@ jobs:
           msbuild ctcore-x86\ctcore-x86.vcxproj -p:Configuration=Release -p:Platform=Win32 -p:PlatformToolset=v143 -p:TrackFileAccess=false -p:CurtainSkipPostBuild=true -m
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+          # 输出目录取决于有没有传 SolutionDir，直接找一遍更稳。
+          $dll64 = Get-ChildItem -Recurse -Filter 'ctcore-x64.dll' -File |
+            Where-Object { $_.FullName -notlike '*\$Build\*' } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          $dll32 = Get-ChildItem -Recurse -Filter 'ctcore-x86.dll' -File |
+            Where-Object { $_.FullName -notlike '*\$Build\*' } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $dll64 -or -not $dll32) { throw '找不到构建出的载荷 DLL' }
+
           New-Item -ItemType Directory -Path '$Build' -Force | Out-Null
-          Copy-Item 'ctcore-x64\Release\ctcore-x64.dll' '$Build\' -Force
-          Copy-Item 'ctcore-x86\Release\ctcore-x86.dll' '$Build\' -Force
+          Copy-Item $dll64.FullName '$Build\ctcore-x64.dll' -Force
+          Copy-Item $dll32.FullName '$Build\ctcore-x86.dll' -Force
           Get-ChildItem '$Build' | Select-Object Name, Length
 
       - name: 构建控制台
