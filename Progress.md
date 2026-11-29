@@ -71,7 +71,7 @@ ocapture 子键，Config.c 加两个访问器，
 - 载荷哈希已核对一致（65815B3C）。
 
 ## Round 7（2026-11-29 13:2x，goal 第 7 轮）
-- 关键结构发现：配置不是初始化时同步加载的，而是在 UpdateConfigThread 后台线程里 LoadCTConfig()。
+- 关键结构发现：配置在 UpdateConfigThread 后台线程里 LoadCTConfig()，不在初始化时同步加载。
   由此定位一个真实缺陷：MaintainWindowAffinity() 在 InitializeHooks() 里同步执行，
   此时 Configuration 还是 NULL → 逐进程列表判定必然 FALSE。
 - 已修：Config.c 在首次 LoadCTConfig() 后与每次配置变更后调用 MaintainWindowAffinity()（13:15 构建，CORE_OK）。
