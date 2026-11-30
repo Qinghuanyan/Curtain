@@ -1,7 +1,11 @@
+param(
+    [string]$Tag = 'v1.9.1'
+)
+
 $ErrorActionPreference = 'Stop'
 
 $repo = 'Qinghuanyan/Curtain'
-$tag = 'v1.9.0'
+$tag = $Tag
 
 $cred = "protocol=https`nhost=github.com`n`n" | git credential fill
 $token = ($cred | Where-Object { $_ -like 'password=*' }) -replace '^password=', ''
