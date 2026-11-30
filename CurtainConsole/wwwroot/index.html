@@ -32,6 +32,7 @@
   .nav .foot code { font-family:var(--mono); font-size:11px; }
 
   main { overflow:auto; padding:22px 26px 36px; min-width:0; }
+  [hidden] { display:none !important; }
   .page[hidden] { display:none; }
   .head { display:flex; align-items:flex-end; justify-content:space-between; gap:16px; margin-bottom:16px; flex-wrap:wrap; }
   h1 { font-size:17px; font-weight:600; margin:0 0 2px; }
@@ -230,6 +231,8 @@
           <input type="text" id="q" placeholder="搜索进程名、窗口标题或 PID" aria-label="搜索进程" />
         </label>
         <button class="btn" data-cmd="pick-window" title="窗口会藏起来 2.5 秒，把鼠标移到目标窗口上即可定位它">拾取窗口</button>
+        <button class="btn" data-cmd="toggle-pause" id="pause-btn" title="规则保留，只让载荷暂停执行">暂停</button>
+        <span class="tag warn" id="paused-tag" hidden>已暂停</span>
         <button class="chip" id="f-hidden" aria-pressed="false">只看已隐藏</button>
         <button class="chip" id="f-win" aria-pressed="false">只看有窗口</button>
         <span class="tag" id="count">—</span>
@@ -403,6 +406,24 @@
       </div>
 
       <div class="card">
+        <div class="card-h"><h2>场景</h2>
+          <div class="stack">
+            <input type="text" id="profile-name" placeholder="场景名，例如 录课" aria-label="场景名" style="width:150px" />
+            <button class="btn" data-cmd="save-profile">保存当前</button>
+          </div>
+        </div>
+        <div class="card-b" style="padding-bottom:6px">
+          <p class="note" style="margin:0">把当前所有规则（按应用 / 按实例 / 任务栏 / 防截屏）存成一份快照，之后一键切换。
+            文件在 <code class="mono" id="profile-path">%APPDATA%\Curtain\profiles.json</code>。</p>
+        </div>
+        <ul class="list" id="profile-list"></ul>
+        <div class="empty" id="profile-empty" hidden>
+          <b>还没有场景</b>
+          勾好一组规则后，在上面输入名字点「保存当前」。
+        </div>
+      </div>
+
+      <div class="card">
         <div class="card-h"><h2>版本</h2></div>
         <div class="card-b">
           <ul class="list" style="margin:-16px -16px 0">
@@ -518,6 +539,20 @@
 
     const cmd = e.target.closest("[data-cmd]");
     if (cmd) return run(cmd.dataset.cmd, cmd);
+
+    const applyProfile = e.target.closest("[data-profile-apply]");
+    if (applyProfile) {
+      return command("applyProfile", { name: applyProfile.dataset.profileApply }).then((r) => {
+        toast((r && (r.summary || r.error)) || "已应用", r && r.ok ? "ok" : "bad");
+      });
+    }
+
+    const deleteProfile = e.target.closest("[data-profile-delete]");
+    if (deleteProfile) {
+      return command("deleteProfile", { name: deleteProfile.dataset.profileDelete }).then((r) => {
+        toast((r && (r.summary || r.error)) || "已删除", r && r.ok ? "ok" : "bad");
+      });
+    }
 
     const tab = e.target.closest("[data-tab]");
     if (tab) {
@@ -672,6 +707,19 @@
       return command("restoreAll").then(() => toast("已清空全部显式规则", "ok"));
     }
     if (name === "refresh") { return load(); }
+    if (name === "toggle-pause") {
+      return command("togglePause").then((r) => toast((r && r.summary) || "已切换暂停", "ok"));
+    }
+    if (name === "save-profile") {
+      const input = $("#profile-name");
+      const value = input.value.trim();
+      if (!value) { input.focus(); toast("先给场景起个名字", "warn"); return; }
+      return command("saveProfile", { name: value }).then((r) => {
+        if (r && r.ok) { input.value = ""; toast(r.summary || "已保存", "ok"); }
+        else { toast((r && r.error) || "保存失败", "bad"); }
+        load();
+      });
+    }
     if (name === "pick-window") { return pickWindow(); }
     if (name === "emergency") {
       if (button.dataset.armed !== "1") {
@@ -723,6 +771,35 @@
     $("#version").title = d.version.display;
     $("#cfgPath").textContent = d.paths.config;
     $("#count").textContent = `${d.apps.length} 个应用 / ${d.apps.reduce((n, a) => n + a.count, 0)} 个进程 · 已注入 ${d.injected}${d.injectedStale ? `（旧版 ${d.injectedStale}）` : ""}`;
+
+    const paused = !!(d.config && d.config.paused);
+    const pauseButton = $("#pause-btn");
+    if (pauseButton) pauseButton.textContent = paused ? "恢复" : "暂停";
+    const pausedTag = $("#paused-tag");
+    if (pausedTag) pausedTag.hidden = !paused;
+  }
+
+  function renderProfiles() {
+    const d = state.data;
+    const list = $("#profile-list");
+    const empty = $("#profile-empty");
+    const profiles = (d && d.profiles) || [];
+
+    $("#profile-path").textContent = (d && d.paths && d.paths.profiles) || "%APPDATA%\\Curtain\\profiles.json";
+    list.innerHTML = profiles.map((p) => `
+      <li>
+        <div>
+          <div class="name">${esc(p.name)}</div>
+          <div class="dim" style="font-size:11.5px">${p.pids} 个实例 · ${p.apps} 个应用${p.hidetaskbar ? " · 任务栏" : ""}${p.hidecapture ? " · 采集排除" : ""}</div>
+        </div>
+        <div class="stack">
+          <button class="btn" data-profile-apply="${esc(p.name)}">应用</button>
+          <button class="btn ghost" data-profile-delete="${esc(p.name)}">删除</button>
+        </div>
+      </li>`).join("");
+
+    empty.hidden = profiles.length > 0;
+    list.hidden = profiles.length === 0;
   }
 
   function renderSkeleton() {
@@ -886,6 +963,7 @@
   }
 
   function renderSettings() {
+    renderProfiles();
     const d = state.data;
     $("#log-path").textContent = d.paths.log;
     $("#hotkey-toggle").checked = !!d.config.hotkey;
@@ -904,7 +982,7 @@
 
   /* ---------------- 预览模式数据（无 WebView2 时浏览器里也能看） ---------------- */
   const store = {
-    config: { hidecapture: 1, hidetaskbar: 0, hotkey: 1 },
+    config: { hidecapture: 0, hidetaskbar: 0, hotkey: 1, closetotray: 1, paused: 0 },
     hidden: new Set([8812]),
     capture: new Map([["notes.exe", true]]),
     taskbar: new Set(),
@@ -994,6 +1072,7 @@
       injected: apps.filter((a) => a.injectedCurrent > 0).length,
       injectedStale: 0,
       pending: [],
+      profiles: [],
       objects: [
         { kind: "paths", label: "文件路径", items: [{ name: "C:\\tmp\\red.txt", meta: "文件路径" }] },
         { kind: "registry_paths", label: "注册表路径", items: [] },
@@ -1014,7 +1093,8 @@
       paths: {
         config: "HKLM\\SOFTWARE\\$7cconfig",
         log: "C:\\Users\\you\\AppData\\Local\\Temp\\curtain\\20261129.log",
-        logFolder: "C:\\Users\\you\\AppData\\Local\\Temp\\curtain"
+        logFolder: "C:\\Users\\you\\AppData\\Local\\Temp\\curtain",
+        profiles: "C:\\Users\\you\\AppData\\Roaming\\Curtain\\profiles.json"
       }
     };
   }

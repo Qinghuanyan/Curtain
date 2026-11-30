@@ -164,7 +164,16 @@ VOID RefreshWindowAffinityConfig()
 	cacheTick = now;
 	cacheValid = TRUE;
 
-	captureMode = ReadConfigDword(L"hidecapture", 1);
+	// Pause: stop applying, and let the normal maintenance path revert what was applied.
+	if (ReadConfigDword(L"pause", 0) != 0)
+	{
+		captureMode = 0;
+		taskbarMode = 0;
+		taskbarNameCount = 0;
+		return;
+	}
+
+	captureMode = ReadConfigDword(L"hidecapture", 0);
 	taskbarMode = ReadConfigDword(L"hidetaskbar", 0);
 
 	if (captureMode > 2) captureMode = 1;

@@ -261,3 +261,28 @@ otepadVisible=0（此前 2 是因配置线程异步加载导致的判据竞态�
 
 - CI 只发便携版：安装包需要 Install/Uninstall 那条构建链，本地 `publish-release-assets.ps1` 才传两个 zip。
 - 托盘与拾取窗口的交互只能人工看，进了回归脚本的只有它们的桥命令（`prunePids`/`emergencyRestore`/`pickWindow`）。
+## Round 19（2026-11-30 17:20–17:45，暂停 / 场景 / 托盘省内存）
+
+**做了什么**
+
+- 全局暂停：配置键新增 `pause` DWORD。载荷侧 `LoadCTConfig` 读到它非 0 时直接返回一份空规则，
+  窗口模块也把 captureMode/taskbarMode 归零——规则一条不动，隐藏与窗口状态在 3 秒内自己退回；
+  恢复后同样自动生效。控制台加命令 `setPaused`/`togglePause`、进程页「暂停 / 恢复」按钮与「已暂停」标记、托盘菜单项。
+- 场景：把当前全部规则（pid / process_names / capture / nocapture / taskbar + hidecapture/hidetaskbar）
+  存进 `%APPDATA%\Curtain\profiles.json`，支持保存 / 应用 / 删除；应用后按新规则重新对齐注入状态。
+  设置页新增场景卡片（保存、列表、应用、删除）。
+- 托盘中挂起 WebView2：缩托盘时 `TrySuspendAsync()`、恢复窗口时 `Resume()`，省掉它的私有内存与空闲 CPU。
+
+**实测（构建 1907）**
+
+- 暂停：notepad 隐藏 → 暂停 5 秒后 `before=[A,B] after=[A,B]`（可见）→ 恢复 5 秒后 `after=[]`（再次隐藏）。
+- 场景：保存 → `restoreAll` 清空 → 应用：`process_names` 回到 `notepad.exe`，目标重新隐藏；删除后场景列表归零。
+- 修掉两处自己引入的缺陷：`SaveProfiles` 把已挂父节点的 JsonObject 直接塞进新根会抛
+  "The node already has a parent"；`.tag` 的 `display:inline-flex` 压过 UA 的 `[hidden]`，导致「已暂停」标签常显，
+  补了全局 `[hidden]{display:none!important}`。
+- 回归 27/27 PASS；三档截图 1440/1024/390 通过。
+
+**没做什么**
+
+- 场景不含 `pause` 状态与对象类规则（paths/registry 等 5 类）——按需再加。
+- WebView2 挂起只验证了不抛异常与页面可恢复，内存数字需要人工看任务管理器。

@@ -49,6 +49,7 @@ Windows 用户态（ring 3）的窗口与对象呈现管理工具。它做三件
 | `hidetaskbar` | DWORD | 1 时额外翻转 `WS_EX_TOOLWINDOW`（默认 0，关闭后自动还原） |
 | `hotkey` | DWORD | 1 启用全局热键 Ctrl+Alt+H（默认 1） |
 | `closetotray` | DWORD | 1 关闭窗口时缩到托盘（默认 1），0 则关闭即退出 |
+| `pause` | DWORD | 1 全局暂停：规则保留，隐藏与窗口状态退回 |
 
 ## 日常使用
 
@@ -56,6 +57,8 @@ Windows 用户态（ring 3）的窗口与对象呈现管理工具。它做三件
 - 「拾取窗口」：控制台先藏 2.5 秒，把鼠标移到目标窗口上就定位到对应行。
 - 「紧急复原」：清空全部规则并把 DLL 从所有进程卸掉，觉得机器变卡或误操作时用。
 - 失效的 `pid` 规则每 30 秒自动清理一次。
+- 「暂停」：规则保留、只是不生效，适合临时切换；恢复后 3 秒内自动回到原状态。
+- 「场景」：把当前整组规则存成快照（`%APPDATA%\Curtain\profiles.json`），一键切换录课 / 演示 / 全关。
 
 ## 构建
 
@@ -83,7 +86,7 @@ pwsh -NoProfile -File tools\package.ps1     # -> release/*.zip + SHA256SUMS.txt
 ## 验证
 
 ```powershell
-pwsh -NoProfile -File tests\run-tests.ps1      # 23 项回归（-SkipUi 跳过截图）
+pwsh -NoProfile -File tests\run-tests.ps1      # 27 项回归（-SkipUi 跳过截图）
 pwsh -NoProfile -File tools\rename-gate.ps1    # 期望 GATE: PASS（源码 + 二进制）
 pwsh -NoProfile -File tools\ui-shots.ps1       # 1440 / 1024 / 390 三档截图
 ```

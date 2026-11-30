@@ -18,6 +18,26 @@ PCT_CONFIG LoadCTConfig()
 	config->ForceCaptureNames = CreateStringList(TRUE);
 	config->NoCaptureNames = CreateStringList(TRUE);
 
+	// Pause switch: keep the rules on disk but behave as if there were none. The config thread of
+	// every injected process reloads on a timer, so flipping this DWORD is enough to stop (or
+	// resume) all hiding without touching the rules themselves.
+	{
+		HKEY pauseKey;
+		if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\" HIDE_PREFIX L"config", 0, KEY_READ | KEY_WOW64_64KEY, &pauseKey) == ERROR_SUCCESS)
+		{
+			DWORD paused = 0;
+			DWORD pauseSize = sizeof(paused);
+
+			if (RegQueryValueExW(pauseKey, L"pause", NULL, NULL, (LPBYTE)&paused, &pauseSize) == ERROR_SUCCESS && paused != 0)
+			{
+				RegCloseKey(pauseKey);
+				return config;
+			}
+
+			RegCloseKey(pauseKey);
+		}
+	}
+
 	// Load configuration from HKEY_LOCAL_MACHINE\SOFTWARE\$7cconfig
 	HKEY key;
 	if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\" HIDE_PREFIX L"config", 0, KEY_READ | KEY_WOW64_64KEY, &key) == ERROR_SUCCESS)

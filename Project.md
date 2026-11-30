@@ -105,6 +105,13 @@ WPF + WebView2 承载单文件 HTML（`wwwroot/index.html`），`postMessage` �
 窗口关掉默认缩到托盘（`closetotray=0` 改成关掉即退出）；托盘右键有全部隐藏 / 全部恢复 / 紧急复原 / 退出。
 进程页的「拾取窗口」会把控制台藏 2.5 秒，取光标下窗口并定位到对应行。
 
+### 暂停与场景
+
+「暂停」只翻配置键里的 `pause` 一个 DWORD：载荷的配置线程每 3 秒重读一次，暂停时拿到的是一份空规则，
+所以隐藏与窗口状态会在几秒内自己退回，规则一条都不丢；恢复后同样自动生效。
+「场景」把当前全部规则（pid / process_names / capture / nocapture / taskbar + 两个模式）存成一份快照，
+放在 `%APPDATA%\Curtain\profiles.json`，一键应用；应用后注入状态会跟着对齐（不需要 hook 的卸掉，需要的补上）。
+
 ### 无界面模式
 
 `--launch`、`--detach-all`、`--inject-pid=N [--mask=HEX]`、`--inject-all [--mask]`、`--selftest`、
@@ -119,7 +126,7 @@ WPF + WebView2 承载单文件 HTML（`wwwroot/index.html`），`postMessage` �
 
 子键：`pid`、`process_names`、`paths`、`registry_paths`、`service_names`、`tcp_local`、`tcp_remote`、
 `udp`、`user_names`、`startup`、`capture`、`nocapture`、`taskbar`。
-DWORD：`hidecapture`（0 关，默认 / 1 随隐藏进程 / 2 全部）、`hidetaskbar`（0/1）、`hotkey`（0/1）、`closetotray`（关闭窗口时缩到托盘，默认 1）。
+DWORD：`hidecapture`（0 关，默认 / 1 随隐藏进程 / 2 全部）、`hidetaskbar`（0/1）、`hotkey`（0/1）、`closetotray`（关闭窗口时缩到托盘，默认 1）、`pause`（全局暂停，0/1）。
 优先级：`capture` 强制开 → `nocapture` 强制关 → 再按 `hidecapture` 模式判定。
 
 ## 实测状态（2026-11-29，全部数字来自本机，构建 1904）
@@ -143,7 +150,9 @@ DWORD：`hidecapture`（0 关，默认 / 1 随隐藏进程 / 2 全部）、`hide
 | 失效 pid 清理 | ✅ | 造一条死 pid 规则，`prunePids` 清掉 1 条 |
 | 紧急复原 | ✅ | 清空 5 类规则 + 脱离 4 个进程，全机 0 个 ct 头 |
 | 窗口拾取 | ✅ | 光标下取到 `pid=9724 Notepad「无标题 - Notepad」` |
-| 回归脚本 | ✅ | `tests/run-tests.ps1` 23 项全通过 |
+| 全局暂停 | ✅ | 暂停 5 秒后隐藏的 notepad 重新可见；恢复 5 秒后又隐藏；规则一条未丢 |
+| 场景保存/应用 | ✅ | 保存 → 清空规则 → 应用：`process_names` 回到 `notepad.exe`，目标重新隐藏 |
+| 回归脚本 | ✅ | `tests/run-tests.ps1` 27 项全通过 |
 
 ## 已知边界
 

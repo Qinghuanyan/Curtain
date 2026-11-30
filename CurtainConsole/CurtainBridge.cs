@@ -191,6 +191,21 @@ internal static class Bridge
                 InvalidateCaches();
                 return Ok();
 
+            case "setPaused":
+                return SetPaused(args["enabled"]?.GetValue<bool>() ?? false);
+
+            case "togglePause":
+                return SetPaused(ReadDword("pause", 0) == 0);
+
+            case "saveProfile":
+                return SaveProfile(args["name"]?.GetValue<string>() ?? "");
+
+            case "deleteProfile":
+                return DeleteProfile(args["name"]?.GetValue<string>() ?? "");
+
+            case "applyProfile":
+                return ApplyProfile(args["name"]?.GetValue<string>() ?? "");
+
             case "setCapture":
                 return SetCapture(args);
 
@@ -445,6 +460,7 @@ internal static class Bridge
 
         WriteDword("hidecapture", 0);
         WriteDword("hidetaskbar", 0);
+        WriteDword("pause", 0);
 
         var (detached, failed) = Injector.DetachAll();
 
@@ -466,6 +482,221 @@ internal static class Bridge
             ["failed"] = failed,
             ["summary"] = $"已清空规则并脱离 {detached} 个进程"
         };
+    }
+
+    // ------------------------------------------------------------------ 全局暂停
+
+    /// <summary>
+    /// 暂停 / 恢复：只翻一个 DWORD，规则原样保留。载荷里的配置线程每 3 秒重读一次，
+    /// 暂停时拿到的是一份空规则，所以隐藏与窗口状态会在几秒内自己退回去。
+    /// </summary>
+    private static JsonObject SetPaused(bool paused)
+    {
+        WriteDword("pause", paused ? 1 : 0);
+        InvalidateCaches();
+        AddLog(paused ? "已暂停全部规则（规则保留）" : "已恢复全部规则");
+        RaiseStateChanged(paused ? "已暂停" : "已恢复");
+
+        return new JsonObject
+        {
+            ["ok"] = true,
+            ["paused"] = paused,
+            ["summary"] = paused ? "已暂停：规则保留，隐藏与窗口状态会在 3 秒内退回" : "已恢复：规则重新生效"
+        };
+    }
+
+    // ------------------------------------------------------------------ 场景（profile）
+
+    private static string ProfilesPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Curtain", "profiles.json");
+
+    private static JsonObject LoadProfiles()
+    {
+        try
+        {
+            if (!File.Exists(ProfilesPath)) return new JsonObject();
+            var root = JsonNode.Parse(File.ReadAllText(ProfilesPath))?.AsObject();
+            return root?["profiles"] as JsonObject ?? new JsonObject();
+        }
+        catch
+        {
+            return new JsonObject();
+        }
+    }
+
+    private static void SaveProfiles(JsonObject profiles)
+    {
+        var directory = Path.GetDirectoryName(ProfilesPath)!;
+        Directory.CreateDirectory(directory);
+
+        // profiles 可能来自上次解析出来的节点，直接挂到新根上会报 "node already has a parent"。
+        var root = new JsonObject
+        {
+            ["profiles"] = JsonNode.Parse(profiles.ToJsonString())
+        };
+
+        File.WriteAllText(ProfilesPath, root.ToJsonString(new System.Text.Json.JsonSerializerOptions
+        {
+            WriteIndented = true
+        }));
+    }
+
+    private static JsonArray ProfileSummary()
+    {
+        var array = new JsonArray();
+
+        foreach (var (name, node) in LoadProfiles().OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            if (node is not JsonObject profile) continue;
+
+            array.Add(new JsonObject
+            {
+                ["name"] = name,
+                ["pids"] = (profile["pid"] as JsonArray)?.Count ?? 0,
+                ["apps"] = (profile["process_names"] as JsonArray)?.Count ?? 0,
+                ["hidecapture"] = profile["hidecapture"]?.GetValue<int>() ?? 0,
+                ["hidetaskbar"] = profile["hidetaskbar"]?.GetValue<int>() ?? 0
+            });
+        }
+
+        return array;
+    }
+
+    private static JsonObject SaveProfile(string name)    {
+        name = name.Trim();
+        if (name.Length == 0) return new JsonObject { ["ok"] = false, ["error"] = "场景名不能为空" };
+
+        var rules = ReadRules();
+        var profiles = LoadProfiles();
+
+        profiles[name] = new JsonObject
+        {
+            ["pid"] = ToArray(rules.PidRules),
+            ["process_names"] = ToArray(rules.NameRules),
+            ["capture"] = ToArray(rules.CaptureNames),
+            ["nocapture"] = ToArray(rules.NoCaptureNames),
+            ["taskbar"] = ToArray(rules.TaskbarNames),
+            ["hidecapture"] = rules.CaptureMode,
+            ["hidetaskbar"] = rules.TaskbarMode ? 1 : 0
+        };
+
+        SaveProfiles(profiles);
+        AddLog($"已保存场景「{name}」：{rules.PidRules.Count} 个 pid、{rules.NameRules.Count} 个应用、{rules.TaskbarNames.Count} 条任务栏");
+
+        return new JsonObject { ["ok"] = true, ["summary"] = $"已保存场景「{name}」" };
+    }
+
+    private static JsonArray ToArray(System.Collections.IEnumerable values)
+    {
+        var array = new JsonArray();
+
+        foreach (var value in values)
+        {
+            switch (value)
+            {
+                case int number:
+                    array.Add(JsonValue.Create(number));
+                    break;
+                case string text:
+                    array.Add(JsonValue.Create(text));
+                    break;
+            }
+        }
+
+        return array;
+    }
+
+    private static JsonObject DeleteProfile(string name)
+    {
+        var profiles = LoadProfiles();
+        if (profiles[name] is null) return new JsonObject { ["ok"] = false, ["error"] = "没有这个场景" };
+
+        profiles.Remove(name);
+        SaveProfiles(profiles);
+        AddLog($"已删除场景「{name}」");
+
+        return new JsonObject { ["ok"] = true, ["summary"] = $"已删除场景「{name}」" };
+    }
+
+    private static JsonObject ApplyProfile(string name)
+    {
+        var profiles = LoadProfiles();
+        if (profiles[name] is not JsonObject profile) return new JsonObject { ["ok"] = false, ["error"] = "没有这个场景" };
+
+        foreach (var kind in new[] { "pid", "process_names", "capture", "nocapture", "taskbar" })
+        {
+            DeleteGroup(kind);
+        }
+
+        foreach (var pid in ReadIntArray(profile["pid"])) WritePidEntry(pid);
+        foreach (var value in ReadStringArray(profile["process_names"])) WriteEntry("process_names", value);
+        foreach (var value in ReadStringArray(profile["capture"])) WriteEntry("capture", value);
+        foreach (var value in ReadStringArray(profile["nocapture"])) WriteEntry("nocapture", value);
+        foreach (var value in ReadStringArray(profile["taskbar"])) WriteEntry("taskbar", value);
+
+        WriteDword("hidecapture", profile["hidecapture"]?.GetValue<int>() ?? 0);
+        WriteDword("hidetaskbar", profile["hidetaskbar"]?.GetValue<int>() ?? 0);
+        InvalidateCaches();
+
+        AddLog($"已应用场景「{name}」");
+
+        // 规则换了，注入状态跟着对齐：不需要 hook 的卸掉，需要的补上。
+        var targets = new HashSet<int>();
+
+        lock (StateGate)
+        {
+            foreach (var pid in Ledger) targets.Add(pid);
+        }
+
+        foreach (var process in Process.GetProcesses())
+        {
+            try
+            {
+                if (IsAppTargeted(process.ProcessName + ".exe")) targets.Add(process.Id);
+            }
+            catch
+            {
+                // 读不到名字就跳过
+            }
+            finally
+            {
+                process.Dispose();
+            }
+        }
+
+        QueueWork(targets, () =>
+        {
+            var rules = ReadRules();
+            foreach (var pid in targets) ReconcilePid(pid, rules);
+        });
+
+        SyncObservers(forceObjects: false);
+
+        return new JsonObject { ["ok"] = true, ["summary"] = $"已应用场景「{name}」" };
+    }
+
+    private static bool IsAppTargeted(string name)
+    {
+        var rules = ReadRules();
+        return rules.NameRules.Contains(name, StringComparer.OrdinalIgnoreCase)
+               || rules.CaptureNames.Contains(name, StringComparer.OrdinalIgnoreCase)
+               || rules.NoCaptureNames.Contains(name, StringComparer.OrdinalIgnoreCase)
+               || rules.TaskbarNames.Contains(name, StringComparer.OrdinalIgnoreCase)
+               || rules.TaskbarMode;
+    }
+
+    private static List<string> ReadStringArray(JsonNode? node)
+    {
+        var result = new List<string>();
+        if (node is not JsonArray array) return result;
+
+        foreach (var item in array)
+        {
+            var value = item?.GetValue<string>();
+            if (!string.IsNullOrWhiteSpace(value)) result.Add(value);
+        }
+
+        return result;
     }
 
     /// <summary>按 pid 写隐藏规则（不再写进程名），注入/卸载放到后台线程，界面立刻就回。</summary>
@@ -956,7 +1187,8 @@ internal static class Bridge
             ["hidecapture"] = ReadDword("hidecapture", 0),
             ["hidetaskbar"] = ReadDword("hidetaskbar", 0),
             ["hotkey"] = ReadDword("hotkey", 1),
-            ["closetotray"] = ReadDword("closetotray", 1)
+            ["closetotray"] = ReadDword("closetotray", 1),
+            ["paused"] = ReadDword("pause", 0)
         };
 
         var captureMode = config["hidecapture"]!.GetValue<int>();
@@ -1144,6 +1376,7 @@ internal static class Bridge
             ["injected"] = injected.Count,
             ["injectedStale"] = injected.Values.Count(h => h.Build != Injector.PayloadBuild),
             ["pending"] = PendingArray(),
+            ["profiles"] = ProfileSummary(),
             ["objects"] = objectEntries,
             ["selfcheck"] = BuildSelfCheck(injected.Count, listedPids.Count),
             ["log"] = log,
@@ -1151,7 +1384,8 @@ internal static class Bridge
             {
                 ["config"] = @"HKLM\" + ConfigSubKey,
                 ["log"] = Logger.TodayFile,
-                ["logFolder"] = Logger.Folder
+                ["logFolder"] = Logger.Folder,
+                ["profiles"] = ProfilesPath
             }
         };
     }

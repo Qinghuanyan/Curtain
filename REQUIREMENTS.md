@@ -194,3 +194,20 @@
 - 时间：2026-11-30 12:40
 - 描述：推 `v*` tag 时 CI 自动创建 Release 并上传便携版 zip + SHA256；安装包仍走本地 `publish-release-assets.ps1`。
 - 状态：done（`permissions: contents: write` + `softprops/action-gh-release`）
+
+## REQ-031 — 全局暂停
+- 时间：2026-11-30 17:20
+- 描述：新增 `pause` DWORD；载荷读到后返回空规则、窗口模块归零，规则保留但不生效，恢复后自动重新生效。
+  界面提供按钮与标记，托盘提供菜单项。
+- 状态：done（暂停 5 秒后目标重新可见，恢复 5 秒后再次隐藏；回归 27 项含该判据）
+
+## REQ-032 — 场景快照
+- 时间：2026-11-30 17:20
+- 描述：把当前全部规则存成命名快照（`%APPDATA%\Curtain\profiles.json`），支持保存 / 应用 / 删除；
+  应用后注入状态按新规则重新对齐。
+- 状态：done（保存 → 清空 → 应用：`process_names` 复原、目标重新隐藏；删除后列表归零）
+
+## REQ-033 — 托盘挂起 WebView2
+- 时间：2026-11-30 17:20
+- 描述：缩到托盘时 `TrySuspendAsync()` 挂起 WebView2，重新显示时 `Resume()`，降低常驻内存与空闲 CPU。
+- 状态：done（编译与恢复路径实测；具体内存数字未自动采集）

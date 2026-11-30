@@ -43,6 +43,7 @@ public partial class MainWindow : Window
         menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
         menu.Items.Add("全部隐藏", null, (_, _) => _ = RunTrayCommand("hideAll"));
         menu.Items.Add("全部恢复", null, (_, _) => _ = RunTrayCommand("restoreAll"));
+        menu.Items.Add("暂停 / 恢复（规则保留）", null, (_, _) => _ = RunTrayCommand("togglePause"));
         menu.Items.Add("紧急复原（清规则 + 脱离注入）", null, (_, _) => _ = RunTrayCommand("emergencyRestore"));
         menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
         menu.Items.Add("退出", null, (_, _) =>
@@ -65,9 +66,35 @@ public partial class MainWindow : Window
 
     private void ShowFromTray()
     {
+        ResumeWebView();
         Show();
         WindowState = WindowState.Normal;
         Activate();
+    }
+
+    /// <summary>缩到托盘期间把 WebView2 挂起：省掉它那几十 MB 私有内存和空闲 CPU。</summary>
+    private void SuspendWebView()
+    {
+        try
+        {
+            _ = Web.CoreWebView2?.TrySuspendAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.Write($"WebView2 挂起失败：{ex.Message}");
+        }
+    }
+
+    private void ResumeWebView()
+    {
+        try
+        {
+            Web.CoreWebView2?.Resume();
+        }
+        catch (Exception ex)
+        {
+            Logger.Write($"WebView2 恢复失败：{ex.Message}");
+        }
     }
 
     private async Task RunTrayCommand(string command)
@@ -100,6 +127,7 @@ public partial class MainWindow : Window
         {
             e.Cancel = true;
             Hide();
+            SuspendWebView();
             _tray?.ShowBalloonTip(2000, "Curtain 仍在运行",
                 "双击托盘图标打开窗口；右键可全部恢复或退出。", System.Windows.Forms.ToolTipIcon.Info);
             return;

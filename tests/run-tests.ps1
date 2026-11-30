@@ -41,7 +41,7 @@ function Invoke-Curtain {
 
 function Invoke-Bridge {
     param([string]$Json)
-    Set-Content -Path $execOut -Value $Json -Encoding ASCII -NoNewline
+    Set-Content -Path $execOut -Value $Json -Encoding UTF8 -NoNewline
     Start-Process -FilePath $exe -ArgumentList "--exec-file=$execOut" -Wait -WindowStyle Hidden | Out-Null
     return (Get-Content (Join-Path $env:TEMP 'curtain-exec.json') -Raw | ConvertFrom-Json)
 }
@@ -242,6 +242,42 @@ if (Test-Path $nameKey) {
 }
 $h4 = Get-Header $pidN
 Check '取消应用规则后恢复' ((@($nameRules2) -notcontains 'notepad.exe') -and ($h4.Present -eq $false)) "rules=$($nameRules2 -join ',') header=$($h4.Present)"
+
+'=== T14 全局暂停与恢复 ==='
+$null = Invoke-Bridge ('{"id":16,"cmd":"setHideApp","args":{"name":"notepad.exe","pids":[' + $pidN + '],"desired":true}}')
+Start-Sleep -Seconds 3
+$probeHidden = Invoke-Curtain @('--probe=notepad')
+$hiddenNow = ($probeHidden -match 'after=\[\]')
+Check '暂停前确实被隐藏' $hiddenNow $probeHidden.Trim()
+
+$null = Invoke-Bridge '{"id":17,"cmd":"setPaused","args":{"enabled":true}}'
+Start-Sleep -Seconds 5
+$probePaused = Invoke-Curtain @('--probe=notepad')
+$visibleWhenPaused = ($probePaused -match "after=\[([^\]]*)\]") -and (($Matches[1] -split ',') -contains "$pidN")
+Check '暂停后规则保留但不再生效' $visibleWhenPaused $probePaused.Trim()
+
+$null = Invoke-Bridge '{"id":18,"cmd":"setPaused","args":{"enabled":false}}'
+Start-Sleep -Seconds 5
+$probeResumed = Invoke-Curtain @('--probe=notepad')
+$hiddenAgain = ($probeResumed -match 'after=\[\]')
+Check '恢复后规则重新生效' $hiddenAgain $probeResumed.Trim()
+
+'=== T15 场景保存 / 应用 ==='
+Remove-Item (Join-Path $env:APPDATA 'Curtain\\profiles.json') -Force -ErrorAction SilentlyContinue
+$saved = Invoke-Bridge '{"id":19,"cmd":"saveProfile","args":{"name":"regress"}}'
+$null = Invoke-Bridge '{"id":20,"cmd":"restoreAll"}'
+Start-Sleep -Seconds 2
+$applied = Invoke-Bridge '{"id":21,"cmd":"applyProfile","args":{"name":"regress"}}'
+Start-Sleep -Seconds 3
+$nameKey2 = 'HKLM:\SOFTWARE\$7cconfig\process_names'
+$nameAfterApply = @()
+if (Test-Path $nameKey2) {
+    $nameAfterApply = (Get-Item $nameKey2).GetValueNames() | ForEach-Object { (Get-ItemProperty $nameKey2).$_ }
+}
+Check '场景保存与应用后规则回到原样' (($saved.result.ok) -and ($applied.result.ok) -and ($nameAfterApply -contains 'notepad.exe')) "apply=$($applied.result.summary) rules=$($nameAfterApply -join ',')"
+
+$deleted = Invoke-Bridge '{"id":22,"cmd":"deleteProfile","args":{"name":"regress"}}'
+Check '场景可以删除' [bool]$deleted.result.ok "delete=$($deleted.result.summary)"
 
 '=== T13 失效 pid 清理与紧急复原 ==='
 # 造一条指向不存在进程的规则，prunePids 应当把它删掉。
