@@ -11,6 +11,14 @@ param(
 
 $ErrorActionPreference = 'Continue'
 
+# 中断也要收干净：任何异常退出前把测试用的记事本 / ping 杀掉，别在机器上越堆越多。
+trap {
+    Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Get-Process ping -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Write-Host "测试中断：$($_.Exception.Message)" -ForegroundColor Red
+    break
+}
+
 $root = Split-Path -Parent $PSScriptRoot
 $exe = Join-Path $root 'CurtainConsole\bin\Release\net8.0-windows\CurtainConsole.exe'
 $payloadDir = Join-Path $root 'CurtainConsole\bin\Release\net8.0-windows\payload'
@@ -281,7 +289,7 @@ if (Test-Path $nameKey2) {
 Check '场景保存与应用后规则回到原样' (($saved.result.ok) -and ($applied.result.ok) -and ($nameAfterApply -contains 'notepad.exe')) "apply=$($applied.result.summary) rules=$($nameAfterApply -join ',')"
 
 $deleted = Invoke-Bridge '{"id":22,"cmd":"deleteProfile","args":{"name":"regress"}}'
-Check '场景可以删除' [bool]$deleted.result.ok "delete=$($deleted.result.summary)"
+Check '场景可以删除' ([string]$deleted.result.summary -match '已删除') "delete=$($deleted.result.summary)"
 
 function Get-ToolWindow([int]$processId) {
     $script:exStyles = @()
@@ -336,6 +344,52 @@ $scanAfter = & pwsh -NoProfile -File (Join-Path $root 'tools\scan-injected.ps1')
 $rulesLeft = @('pid', 'process_names', 'capture', 'nocapture', 'taskbar') | Where-Object { Test-Path (Join-Path 'HKLM:\SOFTWARE\$7cconfig' $_) }
 Check '紧急复原清规则并脱离全部' (($rulesLeft.Count -eq 0) -and ($scanAfter -match '(?m)^none\s*$')) "left=$($rulesLeft -join ',') detached=$($emergency.result.detached)"
 
+'=== T17 对象规则增删 ==='
+$null = Invoke-Bridge '{"id":40,"cmd":"fullRestore"}'
+$null = Invoke-Bridge '{"id":41,"cmd":"addRule","args":{"kind":"paths","value":"C:\\tmp\\t17.txt"}}'
+$null = Invoke-Curtain @('--state')
+$stateObj = (Get-Content (Join-Path $env:TEMP 'curtain-state.json') -Raw | ConvertFrom-Json).result
+$pathsAdded = @(($stateObj.objects | Where-Object kind -eq 'paths').items | ForEach-Object { $_.name })
+Check '对象规则能加进状态' ($pathsAdded -contains 'C:\tmp\t17.txt') "paths=$($pathsAdded -join ',')"
+
+$null = Invoke-Bridge '{"id":42,"cmd":"delRule","args":{"kind":"paths","value":"C:\\tmp\\t17.txt"}}'
+$null = Invoke-Curtain @('--state')
+$stateObj2 = (Get-Content (Join-Path $env:TEMP 'curtain-state.json') -Raw | ConvertFrom-Json).result
+$pathsLeft = @(($stateObj2.objects | Where-Object kind -eq 'paths').items | ForEach-Object { $_.name })
+Check '对象规则可删除' ($pathsLeft -notcontains 'C:\tmp\t17.txt') "paths=$($pathsLeft -join ',')"
+
+'=== T18 场景含对象规则与 schema ==='
+$null = Invoke-Bridge '{"id":43,"cmd":"addRule","args":{"kind":"paths","value":"C:\\tmp\\t18.txt"}}'
+$null = Invoke-Bridge '{"id":44,"cmd":"saveProfile","args":{"name":"objs"}}'
+$profileFile = Join-Path $env:APPDATA 'Curtain\profiles.json'
+$profileJson = Get-Content $profileFile -Raw | ConvertFrom-Json
+Check '场景文件带 schema 与对象规则' (($profileJson.schema -eq 1) -and (@($profileJson.profiles.objs.paths) -contains 'C:\tmp\t18.txt')) "schema=$($profileJson.schema) paths=$((@($profileJson.profiles.objs.paths)) -join ',')"
+
+$null = Invoke-Bridge '{"id":45,"cmd":"restoreAll"}'
+$null = Invoke-Bridge '{"id":46,"cmd":"applyProfile","args":{"name":"objs"}}'
+$null = Invoke-Curtain @('--state')
+$stateObj3 = (Get-Content (Join-Path $env:TEMP 'curtain-state.json') -Raw | ConvertFrom-Json).result
+$pathsRestored = @(($stateObj3.objects | Where-Object kind -eq 'paths').items | ForEach-Object { $_.name })
+Check '应用场景后对象规则恢复' ($pathsRestored -contains 'C:\tmp\t18.txt') "paths=$($pathsRestored -join ',')"
+$null = Invoke-Bridge '{"id":47,"cmd":"deleteProfile","args":{"name":"objs"}}'
+
+'=== T19 状态新增字段 ==='
+$null = Invoke-Curtain @('--state')
+$stateNew = (Get-Content (Join-Path $env:TEMP 'curtain-state.json') -Raw | ConvertFrom-Json).result
+Check '状态含 ruleSummary / update / elevated' (
+    ($null -ne $stateNew.ruleSummary) -and ($null -ne $stateNew.update) -and ($null -ne $stateNew.elevated)
+) "summary=$($stateNew.ruleSummary | ConvertTo-Json -Compress) elevated=$($stateNew.elevated)"
+
+'=== T20 日志轮转 ==='
+$logFile = Join-Path $env:TEMP ('curtain\' + (Get-Date -Format 'yyyyMMdd') + '.log')
+New-Item -ItemType Directory -Force -Path (Split-Path $logFile) | Out-Null
+$stream = [IO.File]::Create($logFile)
+$stream.SetLength(6MB)
+$stream.Close()
+$null = Invoke-Bridge '{"id":48,"cmd":"addRule","args":{"kind":"paths","value":"C:\\tmp\\t20.txt"}}'
+Check '超过 5MB 自动切分' (Test-Path ($logFile + '.1')) "rotated=$(Test-Path ($logFile + '.1'))"
+Remove-Item ($logFile + '.1') -Force -ErrorAction SilentlyContinue
+
 '=== T9 清理与全机复位 ==='
 Stop-TestNotepads
 Clear-PidRules
@@ -343,6 +397,9 @@ Set-Rule 'process_names' $null
 Set-Rule 'capture' $null
 Set-Rule 'nocapture' $null
 Set-Rule 'taskbar' $null
+foreach ($kind in @('paths', 'registry_paths', 'service_names', 'user_names', 'tcp_local', 'tcp_remote', 'udp', 'startup')) {
+    Remove-Item (Join-Path 'HKLM:\SOFTWARE\$7cconfig' $kind) -Recurse -Force -ErrorAction SilentlyContinue
+}
 
 $detach = Invoke-Curtain @('--detach-all')
 Start-Sleep -Milliseconds 800

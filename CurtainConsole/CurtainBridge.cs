@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -97,6 +98,20 @@ internal static class Bridge
     /// <summary>关闭窗口时是否缩到托盘（默认是：关掉窗口不等于退出工具）。</summary>
     public static bool CloseToTray => ReadDword("closetotray", 1) == 1;
 
+    /// <summary>全局热键是否真的注册成功（由主窗口写入；自检用它，而不是配置值）。</summary>
+    public static bool HotkeyRegistered { get; set; }
+
+    /// <summary>当前进程是否已提权。注入高权限目标需要管理员；早点区分“没权限”和“受保护”。</summary>
+    public static bool IsElevated { get; } = new System.Security.Principal.WindowsPrincipal(
+        System.Security.Principal.WindowsIdentity.GetCurrent())
+        .IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+
+    /// <summary>托盘提示用的摘要（BuildState 顺带更新，避免再枚举一次进程）。</summary>
+    public static string SnapshotHint { get; private set; } = "";
+
+    private static JsonObject? _updateInfo;
+    private static DateTime _updateAt = DateTime.MinValue;
+
     /// <summary>由主窗口在加载完成后写入，用于查询自身窗口亲和性。</summary>
     public static IntPtr WindowHandle { get; set; }
 
@@ -183,6 +198,19 @@ internal static class Bridge
             case "emergencyRestore":
             case "fullRestore":
                 return FullRestore();
+
+            case "reinjectAll":
+                return ReinjectAll();
+
+            case "reinjectPid":
+                return ReinjectPid(args["pid"]?.GetValue<int>() ?? 0);
+
+            case "checkUpdate":
+                return CheckUpdate();
+
+            case "openUrl":
+                OpenUrl(args["url"]?.GetValue<string>() ?? "");
+                return Ok();
 
             case "prunePids":
                 return new JsonObject { ["ok"] = true, ["removed"] = PruneDeadPidRules(force: true) };
@@ -497,6 +525,119 @@ internal static class Bridge
         };
     }
 
+    // ------------------------------------------------------------------ 重新注入 / 更新检查
+
+    /// <summary>规则在、注入没了（重启或重装之后）时，按当前规则把进程重新注入一遍。</summary>
+    private static JsonObject ReinjectAll()
+    {
+        var rules = ReadRules();
+        var targets = new HashSet<int>(rules.PidRules);
+
+        foreach (var process in Process.GetProcesses())
+        {
+            try
+            {
+                var name = process.ProcessName + ".exe";
+
+                if (rules.NameRules.Contains(name, StringComparer.OrdinalIgnoreCase)
+                    || rules.CaptureNames.Contains(name, StringComparer.OrdinalIgnoreCase)
+                    || rules.NoCaptureNames.Contains(name, StringComparer.OrdinalIgnoreCase)
+                    || rules.TaskbarNames.Contains(name, StringComparer.OrdinalIgnoreCase)
+                    || rules.TaskbarMode)
+                {
+                    targets.Add(process.Id);
+                }
+            }
+            catch
+            {
+                // 读不到名字就跳过
+            }
+            finally
+            {
+                process.Dispose();
+            }
+        }
+
+        if (targets.Count == 0) return new JsonObject { ["ok"] = true, ["count"] = 0, ["summary"] = "当前没有可注入的规则" };
+
+        QueueWork(targets, () =>
+        {
+            var current = ReadRules();
+            foreach (var pid in targets) ReconcilePid(pid, current);
+            SyncObservers(forceObjects: current.HasObjectRules);
+        });
+
+        return new JsonObject { ["ok"] = true, ["count"] = targets.Count, ["summary"] = $"正在重新注入 {targets.Count} 个进程" };
+    }
+
+    private static JsonObject ReinjectPid(int pid)
+    {
+        if (pid <= 0) return new JsonObject { ["ok"] = false, ["error"] = "缺少 pid" };
+
+        QueueWork(new[] { pid }, () =>
+        {
+            var rules = ReadRules();
+            ReconcilePid(pid, rules);
+        });
+
+        return new JsonObject { ["ok"] = true, ["summary"] = $"正在重试 PID {pid}" };
+    }
+
+    /// <summary>查 GitHub 最新 Release（5 秒超时；失败只写进结果，不弹窗、不影响界面）。</summary>
+    private static JsonObject CheckUpdate()
+    {
+        if (_updateInfo is not null && (DateTime.UtcNow - _updateAt).TotalMinutes < 30) return _updateInfo;
+
+        var result = new JsonObject
+        {
+            ["checked"] = true,
+            ["hasUpdate"] = false,
+            ["latest"] = BuildInfo.Version,
+            ["url"] = "https://github.com/Qinghuanyan/Curtain/releases/latest"
+        };
+
+        try
+        {
+            using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("CurtainConsole");
+
+            var json = client.GetStringAsync("https://api.github.com/repos/Qinghuanyan/Curtain/releases/latest").GetAwaiter().GetResult();
+            var node = JsonNode.Parse(json)?.AsObject();
+            var tag = (node?["tag_name"]?.GetValue<string>() ?? string.Empty).TrimStart('v', 'V');
+
+            if (tag.Length > 0)
+            {
+                result["latest"] = tag;
+                result["hasUpdate"] = !string.Equals(tag, BuildInfo.Version, StringComparison.OrdinalIgnoreCase);
+
+                var url = node?["html_url"]?.GetValue<string>();
+                if (!string.IsNullOrWhiteSpace(url)) result["url"] = url;
+            }
+        }
+        catch (Exception ex)
+        {
+            result["error"] = ex.Message;
+        }
+
+        _updateInfo = result;
+        _updateAt = DateTime.UtcNow;
+        return result;
+    }
+
+    private static void OpenUrl(string url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return;
+
+        try
+        {
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            Logger.Write($"打开链接失败：{ex.Message}");
+        }
+    }
+
     // ------------------------------------------------------------------ 全局暂停
 
     /// <summary>
@@ -545,6 +686,8 @@ internal static class Bridge
         // profiles 可能来自上次解析出来的节点，直接挂到新根上会报 "node already has a parent"。
         var root = new JsonObject
         {
+            // schema 版本：以后加字段时按它做迁移，老文件（没有这个字段）按 0 处理。
+            ["schema"] = 1,
             ["profiles"] = JsonNode.Parse(profiles.ToJsonString())
         };
 
@@ -582,7 +725,7 @@ internal static class Bridge
         var rules = ReadRules();
         var profiles = LoadProfiles();
 
-        profiles[name] = new JsonObject
+        var snapshot = new JsonObject
         {
             ["pid"] = ToArray(rules.PidRules),
             ["process_names"] = ToArray(rules.NameRules),
@@ -593,8 +736,17 @@ internal static class Bridge
             ["hidetaskbar"] = rules.TaskbarMode ? 1 : 0
         };
 
+        // 对象类规则（文件 / 注册表 / 服务 / 连接 / 用户 / 启动项）也要进场景，否则切换后残留。
+        foreach (var kind in ObjectGroups)
+        {
+            snapshot[kind] = ToArray(ReadGroup(kind));
+        }
+
+        profiles[name] = snapshot;
+
         SaveProfiles(profiles);
-        AddLog($"已保存场景「{name}」：{rules.PidRules.Count} 个 pid、{rules.NameRules.Count} 个应用、{rules.TaskbarNames.Count} 条任务栏");
+        var objectCount = ObjectGroups.Sum(kind => ReadGroup(kind).Count);
+        AddLog($"已保存场景「{name}」：{rules.PidRules.Count} 个 pid、{rules.NameRules.Count} 个应用、{rules.TaskbarNames.Count} 条任务栏、{objectCount} 条对象规则");
 
         return new JsonObject { ["ok"] = true, ["summary"] = $"已保存场景「{name}」" };
     }
@@ -641,11 +793,21 @@ internal static class Bridge
             DeleteGroup(kind);
         }
 
+        foreach (var kind in ObjectGroups)
+        {
+            DeleteGroup(kind);
+        }
+
         foreach (var pid in ReadIntArray(profile["pid"])) WritePidEntry(pid);
         foreach (var value in ReadStringArray(profile["process_names"])) WriteEntry("process_names", value);
         foreach (var value in ReadStringArray(profile["capture"])) WriteEntry("capture", value);
         foreach (var value in ReadStringArray(profile["nocapture"])) WriteEntry("nocapture", value);
         foreach (var value in ReadStringArray(profile["taskbar"])) WriteEntry("taskbar", value);
+
+        foreach (var kind in ObjectGroups)
+        {
+            foreach (var value in ReadStringArray(profile[kind])) WriteEntry(kind, value);
+        }
 
         WriteDword("hidecapture", profile["hidecapture"]?.GetValue<int>() ?? 0);
         WriteDword("hidetaskbar", profile["hidetaskbar"]?.GetValue<int>() ?? 0);
@@ -1012,7 +1174,9 @@ internal static class Bridge
                      || rules.TaskbarMode
                      || rules.TaskbarNames.Contains(processName, StringComparer.OrdinalIgnoreCase);
 
-        return MaskFor(hide, window, rules.HasObjectRules);
+// 对象类 hook 只装在观察者（explorer / 任务管理器）身上；普通目标进程不需要，装上去只会白付开销，
+        // 还会让"取消隐藏"因为 objects 位而无法卸载干净。
+        return MaskFor(hide, window, objects: false);
     }
 
     /// <summary>一次命令只读一遍规则，避免 per-pid 反复打开注册表子键。</summary>
@@ -1190,6 +1354,20 @@ internal static class Bridge
         return _windowCache;
     }
 
+    /// <summary>
+    /// 应用显示名。UWP 应用全部跑在 ApplicationFrameHost 里，按进程只能选中"整个 UWP 宿主"，
+    /// 所以这里明确标出来，避免用户以为自己只藏了某一个应用。
+    /// </summary>
+    private static string BuildDisplayName(string name)
+    {
+        if (string.Equals(name, "ApplicationFrameHost.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            return "UWP 宿主（勾选=全部 UWP 应用）";
+        }
+
+        return FriendlyNames.TryGetValue(name, out var friendly) ? friendly : Path.GetFileNameWithoutExtension(name);
+    }
+
     private static JsonObject BuildState()
     {
         // pid 规则会随进程重启失效，顺手清一遍（30 秒一次，成本可忽略）。
@@ -1327,7 +1505,7 @@ internal static class Bridge
             apps.Add(new JsonObject
             {
                 ["key"] = name,
-                ["display"] = FriendlyNames.TryGetValue(name, out var friendly) ? friendly : Path.GetFileNameWithoutExtension(name),
+                ["display"] = BuildDisplayName(name),
                 ["name"] = name,
                 ["pids"] = new JsonArray(instances.Select(i => (JsonNode)JsonValue.Create(i.Pid)).ToArray()),
                 ["instances"] = instanceArray,
@@ -1373,6 +1551,8 @@ internal static class Bridge
             log.Add(new JsonObject { ["time"] = time, ["text"] = text });
         }
 
+        SnapshotHint = $"{(config["paused"]!.GetValue<int>() != 0 ? "已暂停 · " : string.Empty)}规则 {rules.PidRules.Count + rules.NameRules.Count} 条 · 已注入 {injected.Count}";
+
         return new JsonObject
         {
             ["preview"] = false,
@@ -1389,6 +1569,14 @@ internal static class Bridge
             ["injected"] = injected.Count,
             ["injectedStale"] = injected.Values.Count(h => h.Build != Injector.PayloadBuild),
             ["pending"] = PendingArray(),
+            ["ruleSummary"] = new JsonObject
+            {
+                ["hiddenRules"] = rules.PidRules.Count + rules.NameRules.Count,
+                ["injected"] = injected.Count,
+                ["paused"] = config["paused"]!.GetValue<int>()
+            },
+            ["update"] = _updateInfo ?? new JsonObject { ["checked"] = false, ["hasUpdate"] = false, ["latest"] = BuildInfo.Version },
+            ["elevated"] = IsElevated,
             ["profiles"] = ProfileSummary(),
             ["objects"] = objectEntries,
             ["selfcheck"] = BuildSelfCheck(injected.Count, listedPids.Count),
@@ -1456,7 +1644,12 @@ internal static class Bridge
         Add("日志落盘", Logger.Folder, File.Exists(Logger.TodayFile) ? "已写入" : "尚无日志",
             Directory.Exists(Logger.Folder) ? "pass" : "unknown");
 
-        Add("全局热键", "Ctrl+Alt+H（可关）", ReadDword("hotkey", 1) == 1 ? "已启用" : "已停用", "pass");
+        var hotkeyOn = ReadDword("hotkey", 1) == 1;
+        var hotkeyText = !hotkeyOn ? "已停用"
+            : WindowHandle == IntPtr.Zero ? "无界面模式，未注册"
+            : HotkeyRegistered ? "已启用" : "注册失败（可能被其它程序占用）";
+        Add("全局热键", "Ctrl+Alt+H（可关）", hotkeyText,
+            !hotkeyOn || WindowHandle == IntPtr.Zero || HotkeyRegistered ? "pass" : "fail");
 
         return rows;
     }

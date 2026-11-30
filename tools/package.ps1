@@ -111,10 +111,29 @@ Set-Content -Path (Join-Path $setupDir 'Setup.cmd') -Value $setup -Encoding Defa
 
 $uninstall = @'
 @echo off
+setlocal
+rem 需要管理员：要删 HKLM 配置键与 Program Files 目录。
+net session >nul 2>&1
+if %errorlevel% neq 0 (
+  powershell -NoProfile -Command "Start-Process -FilePath '%~f0' -Verb RunAs"
+  exit /b
+)
+
+rem 1) 结束正在运行的控制台（否则安装目录删不掉）。
+taskkill /IM CurtainConsole.exe /F >nul 2>&1
+timeout /t 1 /nobreak >nul
+
+rem 2) 先完全还原：清规则、卸注入，并把任务栏样式与采集排除复位。
+if exist "%~dp0CurtainConsole.exe" "%~dp0CurtainConsole.exe" --full-restore >nul 2>&1
+
+rem 3) 删除配置键、场景、日志、快捷方式、安装目录。
 reg delete "HKLM\SOFTWARE\$7cconfig" /f >nul 2>&1
+rd /s /q "%APPDATA%\Curtain" >nul 2>&1
+rd /s /q "%TEMP%\curtain" >nul 2>&1
 del "%USERPROFILE%\Desktop\Curtain.lnk" >nul 2>&1
 rd /s /q "%ProgramFiles%\Curtain" >nul 2>&1
-echo Uninstalled. Reboot clears the in-memory injection.
+
+echo Uninstalled. Curtain 的规则、场景、日志与注入均已清理。
 pause
 '@
 Set-Content -Path (Join-Path $setupDir 'Uninstall.cmd') -Value $uninstall -Encoding Default

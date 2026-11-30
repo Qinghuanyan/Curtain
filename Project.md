@@ -155,7 +155,11 @@ DWORD：`hidecapture`（0 关，默认 / 1 随隐藏进程 / 2 全部）、`hide
 | 场景保存/应用 | ✅ | 保存 → 清空规则 → 应用：`process_names` 回到 `notepad.exe`，目标重新隐藏 |
 | 完全还原 | ✅ | 还原前 `toolwindow=True affinity=17`，还原后 `toolwindow=False affinity=0`，规则清空、0 个 ct 头 |
 | 版本串 | ✅ | `1.9.4`（此前一直停在 `1.9.0`，与 tag 脱节）；Display 中文无乱码 |
-| 回归脚本 | ✅ | `tests/run-tests.ps1` 31 项全通过 |
+| 对象规则可删 | ✅ | 加 `paths` → 列表出现 → 删除 → 列表为空 |
+| 场景含对象与 schema | ✅ | `profiles.json` `schema=1`，应用后 `paths` 规则恢复 |
+| 日志轮转 | ✅ | 单文件写到 6MB 自动切成 `.log.1` |
+| 更新检查 | ✅ | 读到最新 release tag（`latest=1.9.4`），失败只记结果不弹窗 |
+| 回归脚本 | ✅ | `tests/run-tests.ps1` 38 项全通过 |
 
 ## 已知边界
 

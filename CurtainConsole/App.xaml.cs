@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading;
 using System.Windows;
 
 namespace Curtain;
@@ -15,6 +17,18 @@ public partial class App : System.Windows.Application
 
         var args = e.Args.Select(a => a.ToLowerInvariant()).ToList();
         var raw = e.Args;
+
+        RegisterCrashHandlers();
+
+        // 显式 --elevate：脚本里对高权限目标注入时用，避免拿到含糊的“无权注入”。
+        if (raw.Any(a => a.Equals("--elevate", StringComparison.OrdinalIgnoreCase)) && !IsElevatedProcess())
+        {
+            if (TryRelaunchElevated(raw))
+            {
+                Shutdown(0);
+                return;
+            }
+        }
 
         // 无界面模式里命令会立刻返回、注入在后台跑；进程退出前必须等它收尾。
         Bridge.WaitForPending = raw.Any(a => a.StartsWith("--", StringComparison.Ordinal) &&
@@ -174,11 +188,138 @@ public partial class App : System.Windows.Application
             return;
         }
 
+        // 单实例：第二个控制台只把已有窗口激活，不再抢热键、不再并发改规则。
+        if (!TryAcquireSingleInstance())
+        {
+            ActivateExistingInstance();
+            Shutdown(0);
+            return;
+        }
+
         FixConfigAcl();
 
         // 不做任何自动注入：注入哪些进程由用户在控制台里逐行选择。
         new MainWindow().Show();
     }
+
+    private static Mutex? _instanceMutex;
+    private static int _crashReported;
+
+    private static bool IsElevatedProcess() =>
+        new System.Security.Principal.WindowsPrincipal(System.Security.Principal.WindowsIdentity.GetCurrent())
+            .IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+
+    private static bool TryAcquireSingleInstance()
+    {
+        try
+        {
+            _instanceMutex = new Mutex(true, @"Global\CurtainConsole.SingleInstance", out var createdNew);
+            return createdNew;
+        }
+        catch
+        {
+            // 拿不到互斥体（权限异常等）时按单实例放行，不能让工具打不开。
+            return true;
+        }
+    }
+
+    private static void ActivateExistingInstance()
+    {
+        try
+        {
+            foreach (var process in System.Diagnostics.Process.GetProcessesByName("CurtainConsole"))
+            {
+                if (process.Id == Environment.ProcessId) continue;
+
+                var handle = process.MainWindowHandle;
+                if (handle == IntPtr.Zero) continue;
+
+                ShowWindow(handle, SwRestore);
+                SetForegroundWindow(handle);
+                return;
+            }
+        }
+        catch
+        {
+            // 激活失败就静默退出
+        }
+    }
+
+    private static bool TryRelaunchElevated(string[] raw)
+    {
+        var self = Environment.ProcessPath;
+        if (self is null) return false;
+
+        try
+        {
+            var info = new System.Diagnostics.ProcessStartInfo(self)
+            {
+                UseShellExecute = true,
+                Verb = "runas"
+            };
+
+            foreach (var argument in raw.Where(a => !a.Equals("--elevate", StringComparison.OrdinalIgnoreCase)))
+            {
+                info.ArgumentList.Add(argument);
+            }
+
+            using var child = System.Diagnostics.Process.Start(info);
+            child?.WaitForExit();
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private void RegisterCrashHandlers()
+    {
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => ReportCrash("AppDomain", e.ExceptionObject as Exception);
+        TaskScheduler.UnobservedTaskException += (_, e) =>
+        {
+            ReportCrash("Task", e.Exception);
+            e.SetObserved();
+        };
+        DispatcherUnhandledException += (_, e) =>
+        {
+            ReportCrash("Dispatcher", e.Exception);
+            e.Handled = true;
+        };
+    }
+
+    private static void ReportCrash(string source, Exception? exception)
+    {
+        try
+        {
+            Logger.Write($"崩溃（{source}）：{exception?.ToString() ?? "未知异常"}");
+        }
+        catch
+        {
+            // 日志写不了也要继续弹窗
+        }
+
+        if (Interlocked.Exchange(ref _crashReported, 1) == 1) return;
+
+        try
+        {
+            System.Windows.MessageBox.Show(
+                $"Curtain 遇到未处理的异常：\n\n{exception?.Message}\n\n详情已写入 {Logger.TodayFile}",
+                "Curtain", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        catch
+        {
+            // 界面已不可用时只留日志
+        }
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    private const int SwRestore = 9;
 
     private static int ParseMask(string[] args)
     {

@@ -77,6 +77,7 @@
   .row { border-top:1px solid var(--line); min-height:44px; }
   .row:hover { background:var(--hover); }
   .row.flash { box-shadow:inset 0 0 0 2px var(--accent); background:#141c2b; transition:background .2s; }
+  .row.sel { outline:1px solid var(--accent); outline-offset:-1px; }
   .row.hidden-row { background:#101820; }
   .row > .cell { padding:0 8px; min-width:0; }
   .row .name { font-family:var(--mono); font-size:12.5px; display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -236,6 +237,16 @@
         <button class="chip" id="f-hidden" aria-pressed="false">只看已隐藏</button>
         <button class="chip" id="f-win" aria-pressed="false">只看有窗口</button>
         <span class="tag" id="count">—</span>
+      </div>
+
+      <div class="card" id="stale-banner" hidden>
+        <div class="card-b" style="display:flex; gap:12px; align-items:center; flex-wrap:wrap">
+          <span class="tag warn">规则存在但未生效</span>
+          <span class="dim" id="stale-text">当前有规则，但没有任何进程被注入（重启或重装后会出现）。</span>
+          <div class="stack" style="margin-left:auto">
+            <button class="btn primary" data-cmd="reinject-all">重新注入</button>
+          </div>
+        </div>
       </div>
 
       <div class="card">
@@ -425,6 +436,19 @@
       </div>
 
       <div class="card">
+        <div class="card-h">
+          <h2>更新</h2>
+          <div class="stack">
+            <button class="btn" data-cmd="check-update">检查更新</button>
+            <button class="btn ghost" data-cmd="open-release">打开发布页</button>
+          </div>
+        </div>
+        <div class="card-b" style="padding-bottom:6px">
+          <div class="dim" id="update-state">尚未检查</div>
+        </div>
+      </div>
+
+      <div class="card">
         <div class="card-h"><h2>版本</h2></div>
         <div class="card-b">
           <ul class="list" style="margin:-16px -16px 0">
@@ -488,6 +512,7 @@
     data: null,
     hotkey: true,
     busy: false,
+    selKey: "",           // 键盘导航当前选中的应用
     pending: new Set(),   // 后台注入中的 pid（本地乐观 + 服务端回执合并）
     overrides: new Map(), // key -> 本地乐观的隐藏状态，避免"点完又弹回去"
     loadTimer: 0
@@ -540,6 +565,18 @@
 
     const cmd = e.target.closest("[data-cmd]");
     if (cmd) return run(cmd.dataset.cmd, cmd);
+
+    const delObject = e.target.closest("[data-del-object]");
+    if (delObject) {
+      return command("delRule", { kind: delObject.dataset.delObject, value: delObject.dataset.delValue })
+        .then((r) => toast((r && r.summary) || "已删除", "ok"));
+    }
+
+    const retry = e.target.closest("[data-retry-pids]");
+    if (retry) {
+      return Promise.all(retry.dataset.retryPids.split(",").map((pid) => call("reinjectPid", { pid: Number(pid) })))
+        .then(() => { toast("已提交重试", "ok"); load(); });
+    }
 
     const applyProfile = e.target.closest("[data-profile-apply]");
     if (applyProfile) {
@@ -629,6 +666,47 @@
     toast(`已定位：${app.display}（PID ${pid}）`, "ok");
   }
 
+  document.addEventListener("keydown", (e) => {
+    if (!state.data || state.page !== "processes") return;
+
+    const tag = (e.target.tagName || "").toLowerCase();
+    if (tag === "input" || tag === "textarea" || tag === "select") {
+      if (e.key === "Escape") { clearFilters(); e.target.blur(); }
+      return;
+    }
+
+    const apps = visibleApps();
+    if (apps.length === 0) return;
+
+    const index = Math.max(0, apps.findIndex((a) => a.key === state.selKey));
+
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const next = e.key === "ArrowDown"
+        ? Math.min(apps.length - 1, index + (state.selKey ? 1 : 0))
+        : Math.max(0, index - 1);
+      state.selKey = apps[next].key;
+      renderProcesses();
+      document.querySelector(`[data-hide-group="${CSS.escape(state.selKey)}"]`)?.closest(".row")?.scrollIntoView({ block: "nearest" });
+      return;
+    }
+
+    if (e.key === " ") {
+      e.preventDefault();
+      const app = apps[index];
+      if (app) command("setHideApp", { name: app.name, pids: app.pids, desired: !app.hidden });
+      return;
+    }
+
+    if (e.key === "Enter") {
+      const app = apps[index];
+      if (app) { state.expanded.add(app.key); renderProcesses(); }
+      return;
+    }
+
+    if (e.key === "Escape") clearFilters();
+  });
+
   $("#q").addEventListener("input", (e) => { state.q = e.target.value.trim().toLowerCase(); renderProcesses(); });
   $("#f-hidden").addEventListener("click", () => { state.onlyHidden = !state.onlyHidden; syncChips(); renderProcesses(); });
   $("#f-win").addEventListener("click", () => { state.onlyWin = !state.onlyWin; syncChips(); renderProcesses(); });
@@ -708,6 +786,18 @@
       return command("restoreAll").then(() => toast("已清空全部显式规则", "ok"));
     }
     if (name === "refresh") { return load(); }
+    if (name === "reinject-all") {
+      return command("reinjectAll").then((r) => toast((r && r.summary) || "已提交重新注入", "ok"));
+    }
+    if (name === "check-update") {
+      return call("checkUpdate").then((r) => {
+        toast(r && r.hasUpdate ? `发现新版本 ${r.latest}` : `已是最新（${(r && r.latest) || "?"}）`, r && r.hasUpdate ? "ok" : "");
+        load();
+      });
+    }
+    if (name === "open-release") {
+      return call("openUrl", { url: "https://github.com/Qinghuanyan/Curtain/releases/latest" });
+    }
     if (name === "toggle-pause") {
       return command("togglePause").then((r) => toast((r && r.summary) || "已切换暂停", "ok"));
     }
@@ -772,6 +862,15 @@
     $("#version").title = d.version.display;
     $("#cfgPath").textContent = d.paths.config;
     $("#count").textContent = `${d.apps.length} 个应用 / ${d.apps.reduce((n, a) => n + a.count, 0)} 个进程 · 已注入 ${d.injected}${d.injectedStale ? `（旧版 ${d.injectedStale}）` : ""}`;
+
+    const summary = d.ruleSummary || { hiddenRules: 0, injected: 0 };
+    const banner = $("#stale-banner");
+    if (banner) {
+      const stale = (summary.hiddenRules || 0) > 0 && (summary.injected || 0) === 0;
+      banner.hidden = !stale;
+      const text = $("#stale-text");
+      if (text && stale) text.textContent = `当前有 ${summary.hiddenRules} 条规则，但没有任何进程被注入（重启或重装后会出现）。`;
+    }
 
     const paused = !!(d.config && d.config.paused);
     const pauseButton = $("#pause-btn");
@@ -838,9 +937,9 @@
     });
   }
 
-  function renderProcesses() {
+  // 当前筛选/排序后的应用列表（键盘导航与渲染共用一份，避免两处逻辑漂移）。
+  function visibleApps() {
     const d = state.data;
-    $("#rows").className = "";
     let apps = applyOverrides(d.apps.slice());
 
     if (state.onlyHidden) apps = apps.filter((a) => a.hiddenCount > 0);
@@ -851,6 +950,12 @@
     }
 
     apps.sort((a, b) => (b.hiddenCount - a.hiddenCount) || (b.windows - a.windows) || a.display.localeCompare(b.display));
+    return apps;
+  }
+
+  function renderProcesses() {
+    $("#rows").className = "";
+    const apps = visibleApps();
 
     $("#rows").innerHTML = apps.map((a) => rowHtml(a)).join("");
     $("#rows-empty").hidden = apps.length > 0;
@@ -864,9 +969,13 @@
 
   function rowHtml(a) {
     const expanded = state.expanded.has(a.key);
+    const selected = state.selKey === a.key;
     const partial = a.hiddenCount > 0 && a.hiddenCount < a.count;
     const pending = a.pids.some((p) => state.pending.has(Number(p)));
     const failure = (a.instances.map((i) => i.lastResult).filter(Boolean))[0];
+    const retry = (!pending && a.injectedCurrent === 0 && (a.hidden || a.nameRule))
+      ? `<button class="btn ghost" data-retry-pids="${a.pids.join(',')}" title="按当前规则重试注入">重试</button>`
+      : "";
     const injectTag = pending
       ? `<span class="tag warn">处理中</span>`
       : a.injectedStale > 0
@@ -876,7 +985,7 @@
           : a.injectedCurrent > 0
             ? `<span class="tag">已注入 ${a.injectedCurrent}/${a.count}</span>`
             : failure
-              ? `<span class="tag bad">${esc(failure)}</span>`
+              ? `<span class="tag bad">${esc(failure)}</span>${retry}`
               : `<span class="tag off">未注入</span>`;
 
     const instanceRows = expanded ? `
@@ -899,7 +1008,7 @@
       </div>` : "";
 
     return `
-      <div class="row ${a.hidden ? "hidden-row" : ""}" role="group" aria-label="${esc(a.display)}">
+      <div class="row ${a.hidden ? "hidden-row" : ""}${selected ? " sel" : ""}" role="group" aria-label="${esc(a.display)}">
         <div class="cell">
           <button class="groupname" data-expand="${esc(a.key)}" aria-expanded="${expanded}">
             <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
@@ -945,7 +1054,8 @@
     $("#obj-title").textContent = group ? group.label : "—";
     $("#obj-count").textContent = items.length + " 条";
     $("#obj-list").innerHTML = items.map((o) => `
-      <li><time>${esc(group.label)}</time><span class="name">${esc(o.name)}</span></li>`).join("");
+      <li><time>${esc(group.label)}</time><span class="name">${esc(o.name)}</span>
+        <button class="btn ghost" data-del-object="${esc(group.kind)}" data-del-value="${esc(o.name)}" style="margin-left:auto">删除</button></li>`).join("");
     $("#obj-empty").hidden = items.length > 0;
   }
 
@@ -970,6 +1080,18 @@
     $("#hotkey-toggle").checked = !!d.config.hotkey;
     $("#tray-toggle").checked = d.config.closetotray !== 0;
     state.hotkey = !!d.config.hotkey;
+
+    const update = d.update || null;
+    const updateState = $("#update-state");
+    if (updateState) {
+      updateState.textContent = !update || !update.checked
+        ? "尚未检查"
+        : update.error
+          ? `检查失败：${update.error}`
+          : update.hasUpdate
+            ? `发现新版本 ${update.latest}（当前 ${d.version.version}）`
+            : `已是最新（${update.latest}）`;
+    }
 
     $("#ver-version").textContent = d.version.version;
     $("#ver-build").textContent = String(d.version.build);
@@ -1074,6 +1196,9 @@
       injectedStale: 0,
       pending: [],
       profiles: [],
+      ruleSummary: { hiddenRules: 0, injected: 0, paused: 0 },
+      update: { checked: false, hasUpdate: false, latest: "1.9.4" },
+      elevated: true,
       objects: [
         { kind: "paths", label: "文件路径", items: [{ name: "C:\\tmp\\red.txt", meta: "文件路径" }] },
         { kind: "registry_paths", label: "注册表路径", items: [] },

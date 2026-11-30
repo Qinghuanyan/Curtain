@@ -72,6 +72,18 @@ public partial class MainWindow : Window
         Activate();
     }
 
+    /// <summary>托盘提示直接反映当前摘要（暂停 / 规则数 / 已注入数），不用打开窗口就能判断。</summary>
+    private void UpdateTrayText()
+    {
+        if (_tray is null) return;
+
+        var hint = string.IsNullOrWhiteSpace(Bridge.SnapshotHint) ? $"构建 {BuildInfo.Number}" : Bridge.SnapshotHint;
+        var text = $"Curtain · {hint}";
+
+        // NotifyIcon.Text 上限 63 个字符，超了会抛异常。
+        _tray.Text = text.Length > 63 ? text[..63] : text;
+    }
+
     /// <summary>缩到托盘期间把 WebView2 挂起：省掉它那几十 MB 私有内存和空闲 CPU。</summary>
     private void SuspendWebView()
     {
@@ -109,6 +121,8 @@ public partial class MainWindow : Window
             {
                 _tray.ShowBalloonTip(2500, "Curtain", summary, System.Windows.Forms.ToolTipIcon.Info);
             }
+
+            UpdateTrayText();
 
             if (Web.CoreWebView2 is not null)
             {
@@ -174,6 +188,8 @@ public partial class MainWindow : Window
     {
         try
         {
+            UpdateTrayText();
+
             Dispatcher.BeginInvoke(new Action(() =>
             {
                 var payload = new JsonObject { ["event"] = "state", ["message"] = message }.ToJsonString();
@@ -193,12 +209,14 @@ public partial class MainWindow : Window
         if (enabled && !_hotkeyActive)
         {
             _hotkeyActive = RegisterHotKey(_handle, HotkeyId, ModControl | ModAlt, KeyH);
+            Bridge.HotkeyRegistered = _hotkeyActive;
             if (!_hotkeyActive) Logger.Write("热键注册失败：Ctrl+Alt+H 可能已被其它程序占用");
         }
         else if (!enabled && _hotkeyActive)
         {
             UnregisterHotKey(_handle, HotkeyId);
             _hotkeyActive = false;
+            Bridge.HotkeyRegistered = false;
         }
     }
 
@@ -208,6 +226,7 @@ public partial class MainWindow : Window
         {
             UnregisterHotKey(_handle, HotkeyId);
             _hotkeyActive = false;
+            Bridge.HotkeyRegistered = false;
         }
 
         _source?.RemoveHook(WndProc);
