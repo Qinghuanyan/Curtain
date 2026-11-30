@@ -18,12 +18,94 @@ public partial class MainWindow : Window
     private HwndSource? _source;
     private IntPtr _handle;
     private bool _hotkeyActive;
+    private bool _exiting;
+    private System.Windows.Forms.NotifyIcon? _tray;
 
     public MainWindow()
     {
         InitializeComponent();
+        CreateTray();
         Loaded += async (_, _) => await InitializeWebViewAsync();
-        Closed += (_, _) => DisposeHotkey();
+        Closed += (_, _) =>
+        {
+            DisposeHotkey();
+            _tray?.Dispose();
+            _tray = null;
+        };
+    }
+
+    /// <summary>托盘：窗口关掉之后还能一键恢复，不用重新开控制台。</summary>
+    private void CreateTray()
+    {
+        var menu = new System.Windows.Forms.ContextMenuStrip();
+
+        menu.Items.Add("显示主窗口", null, (_, _) => ShowFromTray());
+        menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
+        menu.Items.Add("全部隐藏", null, (_, _) => _ = RunTrayCommand("hideAll"));
+        menu.Items.Add("全部恢复", null, (_, _) => _ = RunTrayCommand("restoreAll"));
+        menu.Items.Add("紧急复原（清规则 + 脱离注入）", null, (_, _) => _ = RunTrayCommand("emergencyRestore"));
+        menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
+        menu.Items.Add("退出", null, (_, _) =>
+        {
+            _exiting = true;
+            Close();
+        });
+
+        _tray = new System.Windows.Forms.NotifyIcon
+        {
+            Icon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ??
+                   System.Drawing.SystemIcons.Application,
+            Text = $"Curtain（构建 {BuildInfo.Number}）· Ctrl+Alt+H 全部隐藏/恢复",
+            ContextMenuStrip = menu,
+            Visible = true
+        };
+
+        _tray.DoubleClick += (_, _) => ShowFromTray();
+    }
+
+    private void ShowFromTray()
+    {
+        Show();
+        WindowState = WindowState.Normal;
+        Activate();
+    }
+
+    private async Task RunTrayCommand(string command)
+    {
+        try
+        {
+            var reply = await Bridge.HandleAsync($"{{\"id\":0,\"cmd\":\"{command}\"}}");
+            var node = JsonNode.Parse(reply)?.AsObject();
+            var summary = node?["result"]?["summary"]?.GetValue<string>();
+
+            if (_tray is not null && summary is not null)
+            {
+                _tray.ShowBalloonTip(2500, "Curtain", summary, System.Windows.Forms.ToolTipIcon.Info);
+            }
+
+            if (Web.CoreWebView2 is not null)
+            {
+                Web.CoreWebView2.PostWebMessageAsJson(new JsonObject { ["event"] = "state", ["message"] = "托盘操作已完成" }.ToJsonString());
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.Write($"托盘命令失败：{ex.Message}");
+        }
+    }
+
+    protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+    {
+        if (!_exiting && Bridge.CloseToTray)
+        {
+            e.Cancel = true;
+            Hide();
+            _tray?.ShowBalloonTip(2000, "Curtain 仍在运行",
+                "双击托盘图标打开窗口；右键可全部恢复或退出。", System.Windows.Forms.ToolTipIcon.Info);
+            return;
+        }
+
+        base.OnClosing(e);
     }
 
     private async Task InitializeWebViewAsync()
@@ -134,6 +216,36 @@ public partial class MainWindow : Window
 
     private async void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
+        // 窗口拾取：先把自己的窗口藏起来，给 2.5 秒把鼠标移到目标窗口上，再取该点窗口。
+        var node = JsonNode.Parse(e.WebMessageAsJson)?.AsObject();
+        if (node?["cmd"]?.GetValue<string>() == "pickWindow")
+        {
+            var id = node["id"]?.GetValue<long>() ?? 0;
+            Hide();
+            await Task.Delay(2500);
+
+            JsonNode result;
+            try
+            {
+                result = await Task.Run(() => Bridge.PickWindow());
+            }
+            catch (Exception ex)
+            {
+                result = new JsonObject { ["ok"] = false, ["error"] = ex.Message };
+            }
+
+            if (!_exiting)
+            {
+                Show();
+                WindowState = WindowState.Normal;
+                Activate();
+            }
+
+            Web.CoreWebView2.PostWebMessageAsJson(
+                new JsonObject { ["id"] = id, ["result"] = result, ["error"] = null }.ToJsonString());
+            return;
+        }
+
         var reply = await Bridge.HandleAsync(e.WebMessageAsJson);
         Web.CoreWebView2.PostWebMessageAsJson(reply);
     }

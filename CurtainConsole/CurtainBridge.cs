@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.Win32;
 
@@ -93,6 +94,9 @@ internal static class Bridge
     /// </summary>
     public static bool WaitForPending { get; set; }
 
+    /// <summary>关闭窗口时是否缩到托盘（默认是：关掉窗口不等于退出工具）。</summary>
+    public static bool CloseToTray => ReadDword("closetotray", 1) == 1;
+
     /// <summary>由主窗口在加载完成后写入，用于查询自身窗口亲和性。</summary>
     public static IntPtr WindowHandle { get; set; }
 
@@ -169,6 +173,23 @@ internal static class Bridge
 
             case "setHidePid":
                 return SetHidePid(args);
+
+            case "setHideApp":
+                return SetHideApp(args);
+
+            case "pickWindow":
+                return PickWindow();
+
+            case "emergencyRestore":
+                return EmergencyRestore();
+
+            case "prunePids":
+                return new JsonObject { ["ok"] = true, ["removed"] = PruneDeadPidRules(force: true) };
+
+            case "setCloseToTray":
+                WriteDword("closetotray", (args["enabled"]?.GetValue<bool>() ?? true) ? 1 : 0);
+                InvalidateCaches();
+                return Ok();
 
             case "setCapture":
                 return SetCapture(args);
@@ -287,6 +308,164 @@ internal static class Bridge
         var desired = args["desired"]?.GetValue<bool>() ?? false;
         var summary = ApplyHide(new[] { pid }, desired);
         return new JsonObject { ["ok"] = true, ["summary"] = summary };
+    }
+
+    private static JsonObject SetHideApp(JsonObject args)
+    {
+        var name = args["name"]?.GetValue<string>() ?? "";
+        var pids = ReadIntArray(args["pids"]);
+        var desired = args["desired"]?.GetValue<bool>() ?? false;
+
+        if (name.Length == 0) return Ok();
+
+        return new JsonObject { ["ok"] = true, ["summary"] = ApplyHideApp(name, pids, desired) };
+    }
+
+    /// <summary>按应用（进程名）隐藏：重启后仍然生效；同一应用的 pid 规则一并清掉，避免两套规则打架。</summary>
+    private static string ApplyHideApp(string name, IReadOnlyCollection<int> pids, bool desired)
+    {
+        var targets = pids.Count > 0 ? pids.Distinct().ToList() : PidsOf(name);
+
+        if (desired)
+        {
+            WriteEntry("process_names", name);
+
+            // 名字规则已经覆盖这个应用的所有实例，旧的 pid 规则就是冗余，删掉。
+            foreach (var pid in targets) DeletePidEntry(pid);
+
+            AddLog($"隐藏应用 {name}（进程名规则，{targets.Count} 个进程）");
+
+            QueueInjection(targets, Injector.FeatureHideProcess, $"隐藏应用 {name}", null,
+                () => SyncObservers(forceObjects: false));
+
+            return $"已隐藏 {name}（{targets.Count} 个进程，重启后仍生效）";
+        }
+
+        DeleteEntry("process_names", name);
+        AddLog($"恢复应用 {name}");
+
+        QueueWork(targets, () =>
+        {
+            var rules = ReadRules();
+            foreach (var pid in targets) ReconcilePid(pid, rules);
+        });
+
+        return $"已恢复 {name}";
+    }
+
+    // ------------------------------------------------------------------ 失效规则清理
+
+    private static long _lastPruneTicks;
+
+    /// <summary>
+    /// 删掉指向已退出进程的 pid 规则。pid 规则天生会过期：进程一重启，旧 pid 就悬空，
+    /// 不清就会越攒越多（界面还会显示成"部分隐藏"）。
+    /// </summary>
+    private static int PruneDeadPidRules(bool force = false)
+    {
+        var now = Environment.TickCount64;
+        if (!force && now - Interlocked.Read(ref _lastPruneTicks) < 30000) return 0;
+        Interlocked.Exchange(ref _lastPruneTicks, now);
+
+        var removed = 0;
+
+        foreach (var pid in ReadPidGroup())
+        {
+            if (pid <= 4 || pid == Environment.ProcessId) continue;
+            if (IsProcessAlive(pid)) continue;
+
+            DeletePidEntry(pid);
+            lock (StateGate)
+            {
+                Ledger.Remove(pid);
+            }
+
+            LastInjection.Remove(pid);
+            removed++;
+        }
+
+        if (removed > 0)
+        {
+            AddLog($"清理了 {removed} 条失效 pid 规则");
+        }
+
+        return removed;
+    }
+
+    private static bool IsProcessAlive(int pid)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            return !process.HasExited;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    // ------------------------------------------------------------------ 窗口拾取 / 紧急复原
+
+    internal static JsonObject PickWindow()
+    {
+        if (!GetCursorPos(out var point)) return new JsonObject { ["ok"] = false, ["error"] = "读不到光标位置" };
+
+        var hwnd = WindowFromPoint(point);
+        if (hwnd == IntPtr.Zero) hwnd = GetForegroundWindow();
+
+        var root = hwnd != IntPtr.Zero ? GetAncestor(hwnd, GaRoot) : IntPtr.Zero;
+        if (root == IntPtr.Zero) root = hwnd;
+        if (root == IntPtr.Zero) return new JsonObject { ["ok"] = false, ["error"] = "光标下没有窗口" };
+
+        GetWindowThreadProcessId(root, out var processId);
+
+        var title = new StringBuilder(260);
+        GetWindowTextW(root, title, title.Capacity);
+
+        var name = processId > 0 ? ProcessNameOf((int)processId) : string.Empty;
+        AddLog($"拾取窗口：{name}#{processId}「{title}」");
+
+        return new JsonObject
+        {
+            ["ok"] = true,
+            ["pid"] = processId,
+            ["name"] = name,
+            ["title"] = title.ToString()
+        };
+    }
+
+    /// <summary>一键复原：清空全部显式规则 + 把所有进程里的载荷卸掉。</summary>
+    private static JsonObject EmergencyRestore()
+    {
+        foreach (var kind in new[] { "pid", "process_names", "capture", "nocapture", "taskbar" })
+        {
+            DeleteGroup(kind);
+        }
+
+        WriteDword("hidecapture", 0);
+        WriteDword("hidetaskbar", 0);
+
+        var (detached, failed) = Injector.DetachAll();
+
+        lock (StateGate)
+        {
+            Ledger.Clear();
+            Pending.Clear();
+        }
+
+        LastInjection.Clear();
+        InvalidateCaches();
+        AddLog($"紧急复原：规则清空，脱离 {detached} 个进程（失败 {failed}）");
+        RaiseStateChanged("已紧急复原");
+
+        return new JsonObject
+        {
+            ["ok"] = true,
+            ["detached"] = detached,
+            ["failed"] = failed,
+            ["summary"] = $"已清空规则并脱离 {detached} 个进程"
+        };
     }
 
     /// <summary>按 pid 写隐藏规则（不再写进程名），注入/卸载放到后台线程，界面立刻就回。</summary>
@@ -769,11 +948,15 @@ internal static class Bridge
 
     private static JsonObject BuildState()
     {
+        // pid 规则会随进程重启失效，顺手清一遍（30 秒一次，成本可忽略）。
+        PruneDeadPidRules();
+
         var config = new JsonObject
         {
             ["hidecapture"] = ReadDword("hidecapture", 0),
             ["hidetaskbar"] = ReadDword("hidetaskbar", 0),
-            ["hotkey"] = ReadDword("hotkey", 1)
+            ["hotkey"] = ReadDword("hotkey", 1),
+            ["closetotray"] = ReadDword("closetotray", 1)
         };
 
         var captureMode = config["hidecapture"]!.GetValue<int>();
@@ -911,6 +1094,7 @@ internal static class Bridge
                 ["hidden"] = hiddenCount == instances.Count,
                 ["capture"] = captureCount == instances.Count,
                 ["taskbar"] = taskbarCount == instances.Count,
+                ["nameRule"] = rules.NameRules.Contains(name, StringComparer.OrdinalIgnoreCase),
                 ["injectedCurrent"] = currentCount,
                 ["injectedStale"] = staleCount,
                 ["injectLabel"] = currentCount == instances.Count ? "已注入"
@@ -1054,6 +1238,28 @@ internal static class Bridge
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetWindowTextLengthW(IntPtr hwnd);
+
+    // 窗口拾取器：光标位置 → 该点窗口 → 顶层窗口。
+    private const uint GaRoot = 2;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Point
+    {
+        public int X;
+        public int Y;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out Point point);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr WindowFromPoint(Point point);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
 
     private static Dictionary<int, List<WindowInfo>> EnumerateWindows()
     {

@@ -235,3 +235,29 @@ otepadVisible=0（此前 2 是因配置线程异步加载导致的判据竞态�
 - 没做配置 `rev` 戳：3 秒全量重读实测只有 0.1–0.3ms，真正的开销是那次文件写，已删除。
 - 没做 UI 虚拟滚动：110 行全量重建约 20–40ms，先解决"命令串行 1s"这个真问题。
 
+## Round 18（2026-11-30 12:40–13:05，日常可用性四项）
+
+**做了什么**
+
+- 行级「隐藏进程」改成写 `process_names`（按应用，进程重启后仍生效）；展开后对单实例操作才写 `pid`。
+  写入应用规则时会把同应用的冗余 pid 规则删掉，避免两套规则打架。
+- 控制台每 30 秒清一次指向已退出进程的 pid 规则（`PruneDeadPidRules`），并在日志里记条数。
+- 托盘常驻：显示主窗口 / 全部隐藏 / 全部恢复 / 紧急复原 / 退出；关闭窗口默认缩到托盘（`closetotray`，可关）。
+- 设置页「紧急复原」：清空 5 类显式规则 + 把 DLL 从所有进程卸掉，不用重启。
+- 进程页「拾取窗口」：控制台先藏 2.5 秒，用 `GetCursorPos + WindowFromPoint + GetAncestor` 取光标下窗口，
+  定位到对应行并高亮。
+- CI：`permissions: contents: write` + `softprops/action-gh-release`，推 `v*` tag 自动建 Release 并挂便携版与 SHA256。
+
+**实测（构建 1906）**
+
+- `tests/run-tests.ps1` 23/23 PASS（新增：按应用规则写入/取消、失效 pid 清理、紧急复原）。
+- 应用规则：`process_names=notepad.exe`，目标 header `mask=0x1`；取消后 header 归零。
+- 失效清理：造死 pid 规则 → `prunePids` 返回 `removed=1`。
+- 紧急复原：清空规则 + 脱离 4 个进程，随后全机 0 个 ct 头。
+- 拾取窗口：实测取到 `pid=9724 Notepad「无标题 - Notepad」`。
+- 三档截图 1440/1024/390 仍通过，390 下「拾取窗口」按钮与卡片布局正常。
+
+**没做什么**
+
+- CI 只发便携版：安装包需要 Install/Uninstall 那条构建链，本地 `publish-release-assets.ps1` 才传两个 zip。
+- 托盘与拾取窗口的交互只能人工看，进了回归脚本的只有它们的桥命令（`prunePids`/`emergencyRestore`/`pickWindow`）。

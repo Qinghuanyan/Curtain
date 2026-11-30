@@ -97,6 +97,14 @@ WPF + WebView2 承载单文件 HTML（`wwwroot/index.html`），`postMessage` �
 - 规则组（pid / process_names / capture / nocapture / taskbar / 对象）一次读入，不再 per-process 重读。
 - 窗口列表有 3 秒缓存，写规则不再让它失效。
 
+### 应用规则、托盘与紧急复原
+
+行上的「隐藏进程」写 `process_names`（按应用，进程重启后仍生效）；展开后对单个实例操作才写 `pid`。
+控制台每 30 秒清一次指向已退出进程的 pid 规则，避免"部分隐藏"长期挂着。
+设置页的「紧急复原」= 清空全部显式规则 + 把 DLL 从所有进程卸掉，不用重启。
+窗口关掉默认缩到托盘（`closetotray=0` 改成关掉即退出）；托盘右键有全部隐藏 / 全部恢复 / 紧急复原 / 退出。
+进程页的「拾取窗口」会把控制台藏 2.5 秒，取光标下窗口并定位到对应行。
+
 ### 无界面模式
 
 `--launch`、`--detach-all`、`--inject-pid=N [--mask=HEX]`、`--inject-all [--mask]`、`--selftest`、
@@ -111,7 +119,7 @@ WPF + WebView2 承载单文件 HTML（`wwwroot/index.html`），`postMessage` �
 
 子键：`pid`、`process_names`、`paths`、`registry_paths`、`service_names`、`tcp_local`、`tcp_remote`、
 `udp`、`user_names`、`startup`、`capture`、`nocapture`、`taskbar`。
-DWORD：`hidecapture`（0 关，默认 / 1 随隐藏进程 / 2 全部）、`hidetaskbar`（0/1）、`hotkey`（0/1）。
+DWORD：`hidecapture`（0 关，默认 / 1 随隐藏进程 / 2 全部）、`hidetaskbar`（0/1）、`hotkey`（0/1）、`closetotray`（关闭窗口时缩到托盘，默认 1）。
 优先级：`capture` 强制开 → `nocapture` 强制关 → 再按 `hidecapture` 模式判定。
 
 ## 实测状态（2026-11-29，全部数字来自本机，构建 1904）
@@ -131,7 +139,11 @@ DWORD：`hidecapture`（0 关，默认 / 1 随隐藏进程 / 2 全部）、`hide
 | 窗口防截屏 | ✅ | capture → 17；nocapture → 0；任务栏 `0x110 → 0x190 → 0x110` |
 | 脱钩 | ✅ | `--detach-all` 后全机 0 个 ct 头 |
 | 界面三档 | ✅ | 1440 / 1024 / 390，390 无横向裁切 |
-| 回归脚本 | ✅ | `tests/run-tests.ps1` 19 项全通过 |
+| 按应用规则 | ✅ | 行级开关写 `process_names`；取消后 header 归零 |
+| 失效 pid 清理 | ✅ | 造一条死 pid 规则，`prunePids` 清掉 1 条 |
+| 紧急复原 | ✅ | 清空 5 类规则 + 脱离 4 个进程，全机 0 个 ct 头 |
+| 窗口拾取 | ✅ | 光标下取到 `pid=9724 Notepad「无标题 - Notepad」` |
+| 回归脚本 | ✅ | `tests/run-tests.ps1` 23 项全通过 |
 
 ## 已知边界
 
@@ -152,4 +164,5 @@ Win11 记事本把新实例并成标签页，同进程多窗口不是"多实例"
   `--state` 会在日志里写两次构建耗时（首次 = 全机认领，第二次 = 界面长驻成本）
 - 界面截图：`pwsh -NoProfile -File tools\ui-shots.ps1`（Edge headless + iframe 固定内宽）
 - 改名门禁：`pwsh -NoProfile -File tools\rename-gate.ps1`（源码 + 二进制；`.md` 文档不在范围内）
-- CI：`.github/workflows/build.yml`（只构建 + 产 SHA256；注入类判据需要交互桌面，留在本机）
+- CI：`.github/workflows/build.yml`（构建 + 产 SHA256；注入类判据需要交互桌面，留在本机）
+- 发布：推 `v*` tag 时 CI 自动建 Release 并挂便携版 zip + SHA256；安装包与两个 zip 的完整发布用 `tools/publish-release-assets.ps1`

@@ -5,7 +5,9 @@ using System.Windows;
 
 namespace Curtain;
 
-public partial class App : Application
+// UseWindowsForms 会把 System.Windows.Forms 也放进隐式 using，Application / MessageBox 这类名字会撞车，
+// 所以这里显式写成 WPF 的基类。
+public partial class App : System.Windows.Application
 {
     protected override void OnStartup(StartupEventArgs e)
     {

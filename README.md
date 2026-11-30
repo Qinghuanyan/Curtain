@@ -16,6 +16,7 @@ Windows 用户态（ring 3）的窗口与对象呈现管理工具。它做三件
 
 - `CurtainConsole.exe` 双击自我提权 → 修配置键 DACL → 打开控制台；不自动注入任何进程。
 - 勾选某行的开关才注入那一行（隐藏时连带注入 observer：explorer / 任务管理器）。
+  行级「隐藏进程」按应用写 `process_names`（重启后仍生效）；展开后对单个实例操作才写 `pid`。
 - 注入时按需装 hook 子集（进程 / 窗口 / 采集 / 对象类），未勾选的能力不装。
 - `--detach-all` 把 DLL 从所有进程卸掉，hook 还原，不需要重启。
 
@@ -47,6 +48,14 @@ Windows 用户态（ring 3）的窗口与对象呈现管理工具。它做三件
 | `hidecapture` | DWORD | 0 关（默认）/ 1 仅隐藏进程的窗口 / 2 全部注入进程 |
 | `hidetaskbar` | DWORD | 1 时额外翻转 `WS_EX_TOOLWINDOW`（默认 0，关闭后自动还原） |
 | `hotkey` | DWORD | 1 启用全局热键 Ctrl+Alt+H（默认 1） |
+| `closetotray` | DWORD | 1 关闭窗口时缩到托盘（默认 1），0 则关闭即退出 |
+
+## 日常使用
+
+- 托盘常驻：显示主窗口 / 全部隐藏 / 全部恢复 / 紧急复原 / 退出；关掉窗口默认缩到托盘。
+- 「拾取窗口」：控制台先藏 2.5 秒，把鼠标移到目标窗口上就定位到对应行。
+- 「紧急复原」：清空全部规则并把 DLL 从所有进程卸掉，觉得机器变卡或误操作时用。
+- 失效的 `pid` 规则每 30 秒自动清理一次。
 
 ## 构建
 
@@ -74,7 +83,7 @@ pwsh -NoProfile -File tools\package.ps1     # -> release/*.zip + SHA256SUMS.txt
 ## 验证
 
 ```powershell
-pwsh -NoProfile -File tests\run-tests.ps1      # 18 项回归（-SkipUi 跳过截图）
+pwsh -NoProfile -File tests\run-tests.ps1      # 23 项回归（-SkipUi 跳过截图）
 pwsh -NoProfile -File tools\rename-gate.ps1    # 期望 GATE: PASS（源码 + 二进制）
 pwsh -NoProfile -File tools\ui-shots.ps1       # 1440 / 1024 / 390 三档截图
 ```

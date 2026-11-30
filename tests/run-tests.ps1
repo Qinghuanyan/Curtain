@@ -217,6 +217,46 @@ Start-Sleep -Seconds 5
 $sizeAfter = if (Test-Path $configLog) { (Get-Item $configLog).Length } else { -1 }
 Check '注入进程不再写诊断日志' ($sizeBefore -eq $sizeAfter) "before=$sizeBefore after=$sizeAfter"
 
+'=== T12 按应用（进程名）规则 ==='
+# 行级开关应当写 process_names（重启后仍生效），而不是只写 pid。
+Stop-TestNotepads
+Start-Sleep -Milliseconds 300
+$note = Start-TestNotepad
+$pidN = $note.Id
+
+$appOn = Invoke-Bridge ('{"id":12,"cmd":"setHideApp","args":{"name":"notepad.exe","pids":[' + $pidN + '],"desired":true}}')
+Start-Sleep -Seconds 2
+$nameRules = @()
+$nameKey = 'HKLM:\SOFTWARE\$7cconfig\process_names'
+if (Test-Path $nameKey) {
+    $nameRules = (Get-Item $nameKey).GetValueNames() | ForEach-Object { (Get-ItemProperty $nameKey).$_ }
+}
+$h3 = Get-Header $pidN
+Check '按应用规则写入 process_names' (($nameRules -contains 'notepad.exe') -and $h3.Present) "rules=$($nameRules -join ',') header=$($h3.Present)"
+
+$appOff = Invoke-Bridge ('{"id":13,"cmd":"setHideApp","args":{"name":"notepad.exe","pids":[' + $pidN + '],"desired":false}}')
+Start-Sleep -Seconds 2
+$nameRules2 = @()
+if (Test-Path $nameKey) {
+    $nameRules2 = (Get-Item $nameKey).GetValueNames() | ForEach-Object { (Get-ItemProperty $nameKey).$_ }
+}
+$h4 = Get-Header $pidN
+Check '取消应用规则后恢复' ((@($nameRules2) -notcontains 'notepad.exe') -and ($h4.Present -eq $false)) "rules=$($nameRules2 -join ',') header=$($h4.Present)"
+
+'=== T13 失效 pid 清理与紧急复原 ==='
+# 造一条指向不存在进程的规则，prunePids 应当把它删掉。
+$pidKey = 'HKLM:\SOFTWARE\$7cconfig\pid'
+New-Item -Path $pidKey -Force | Out-Null
+New-ItemProperty -Path $pidKey -Name '999999' -Value 999999 -PropertyType DWord -Force | Out-Null
+$pruned = Invoke-Bridge '{"id":14,"cmd":"prunePids"}'
+Check '失效 pid 规则被清理' ([int]$pruned.result.removed -ge 1) "removed=$($pruned.result.removed)"
+
+$emergency = Invoke-Bridge '{"id":15,"cmd":"emergencyRestore"}'
+Start-Sleep -Milliseconds 900
+$scanAfter = & pwsh -NoProfile -File (Join-Path $root 'tools\scan-injected.ps1') 2>&1 | Out-String
+$rulesLeft = @('pid', 'process_names', 'capture', 'nocapture', 'taskbar') | Where-Object { Test-Path (Join-Path 'HKLM:\SOFTWARE\$7cconfig' $_) }
+Check '紧急复原清规则并脱离全部' (($rulesLeft.Count -eq 0) -and ($scanAfter -match '(?m)^none\s*$')) "left=$($rulesLeft -join ',') detached=$($emergency.result.detached)"
+
 '=== T9 清理与全机复位 ==='
 Stop-TestNotepads
 Clear-PidRules

@@ -75,6 +75,7 @@
   .plist-h > div.right, .row > .right { text-align:right; }
   .row { border-top:1px solid var(--line); min-height:44px; }
   .row:hover { background:var(--hover); }
+  .row.flash { box-shadow:inset 0 0 0 2px var(--accent); background:#141c2b; transition:background .2s; }
   .row.hidden-row { background:#101820; }
   .row > .cell { padding:0 8px; min-width:0; }
   .row .name { font-family:var(--mono); font-size:12.5px; display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -228,6 +229,7 @@
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
           <input type="text" id="q" placeholder="搜索进程名、窗口标题或 PID" aria-label="搜索进程" />
         </label>
+        <button class="btn" data-cmd="pick-window" title="窗口会藏起来 2.5 秒，把鼠标移到目标窗口上即可定位它">拾取窗口</button>
         <button class="chip" id="f-hidden" aria-pressed="false">只看已隐藏</button>
         <button class="chip" id="f-win" aria-pressed="false">只看有窗口</button>
         <span class="tag" id="count">—</span>
@@ -249,7 +251,8 @@
       </div>
 
       <p class="note">
-        <b>三个开关互不影响：</b>「隐藏进程」写 <code class="mono">pid</code>（按实例，不是按名字），注入目标与观察者后从查询结果里消失；
+        <b>三个开关互不影响：</b>行上的「隐藏进程」写 <code class="mono">process_names</code>（按应用，重启后仍生效）；
+        展开后对单个实例操作才写 <code class="mono">pid</code>（按实例）。
         「任务栏」翻转 <code class="mono">WS_EX_TOOLWINDOW</code>；「防截屏」写 <code class="mono">capture</code> / <code class="mono">nocapture</code>。
         目标进程内 3 秒内应用；注入只装这个进程需要的那几组 hook。
       </p>
@@ -361,6 +364,23 @@
             <span class="st" style="min-width:0; text-align:left">Ctrl+Alt+H：全部隐藏 / 全部恢复</span>
           </label>
           <p class="note" style="margin-top:6px">热键被别的程序占用时会注册失败，日志里会写明；关掉开关即可释放。</p>
+
+          <label class="sw" style="justify-content:flex-start; gap:12px; width:auto; margin-top:14px">
+            <input type="checkbox" id="tray-toggle" />
+            <span class="track"></span>
+            <span class="st" style="min-width:0; text-align:left">关闭窗口时缩到托盘（不退出）</span>
+          </label>
+          <p class="note" style="margin-top:6px">托盘右键可「全部恢复 / 紧急复原 / 退出」；双击托盘图标重新打开窗口。</p>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-h">
+          <h2>紧急复原</h2>
+          <button class="btn danger" data-cmd="emergency" id="emergency">紧急复原</button>
+        </div>
+        <div class="card-b" style="padding-bottom:6px">
+          <p class="note" style="margin:0">清空全部隐藏 / 防截屏 / 任务栏规则，并把 DLL 从所有进程里卸掉。误操作或觉得机器变卡时用这个，不需要重启。</p>
         </div>
       </div>
 
@@ -511,7 +531,8 @@
     const group = e.target.closest("[data-hide-group]");
     if (group) {
       const app = findApp(group.dataset.hideGroup);
-      if (app) await command("setHide", { pids: app.pids, desired: group.checked });
+      // 行级开关写"按应用"规则（重启后仍生效）；单实例开关才写 pid。
+      if (app) await command("setHideApp", { name: app.name, pids: app.pids, desired: group.checked });
       return;
     }
 
@@ -541,7 +562,36 @@
       await call("setHotkey", { enabled: hotkey.checked });
       toast(hotkey.checked ? "已启用 Ctrl+Alt+H" : "已停用 Ctrl+Alt+H");
     }
+
+    const tray = e.target.closest("#tray-toggle");
+    if (tray) {
+      await call("setCloseToTray", { enabled: tray.checked });
+      toast(tray.checked ? "关闭窗口时会缩到托盘" : "关闭窗口即退出");
+    }
   });
+
+  async function pickWindow() {
+    if (!webview) { toast("预览模式不支持拾取窗口", "warn"); return; }
+    toast("窗口马上隐藏，2.5 秒内把鼠标移到目标窗口上", "warn");
+    const result = await call("pickWindow");
+    if (!result || !result.ok) { toast((result && result.error) || "没取到窗口", "bad"); return; }
+
+    const pid = Number(result.pid);
+    const app = state.data && state.data.apps.find((a) => a.pids.includes(pid));
+    if (!app) { toast(`取到的是系统窗口（PID ${pid}），列表里没有它`, "bad"); return; }
+
+    state.expanded.add(app.key);
+    state.q = ""; state.onlyHidden = false; state.onlyWin = false;
+    $("#q").value = ""; syncChips(); renderProcesses();
+
+    const row = $(`[data-hide-group="${CSS.escape(app.key)}"]`)?.closest(".row");
+    if (row) {
+      row.scrollIntoView({ block: "center", behavior: "smooth" });
+      row.classList.add("flash");
+      setTimeout(() => row.classList.remove("flash"), 1600);
+    }
+    toast(`已定位：${app.display}（PID ${pid}）`, "ok");
+  }
 
   $("#q").addEventListener("input", (e) => { state.q = e.target.value.trim().toLowerCase(); renderProcesses(); });
   $("#f-hidden").addEventListener("click", () => { state.onlyHidden = !state.onlyHidden; syncChips(); renderProcesses(); });
@@ -622,6 +672,25 @@
       return command("restoreAll").then(() => toast("已清空全部显式规则", "ok"));
     }
     if (name === "refresh") { return load(); }
+    if (name === "pick-window") { return pickWindow(); }
+    if (name === "emergency") {
+      if (button.dataset.armed !== "1") {
+        button.dataset.armed = "1";
+        button.classList.add("armed");
+        button.textContent = "再点一次紧急复原";
+        clearTimeout(armedTimer);
+        armedTimer = setTimeout(() => {
+          button.dataset.armed = "0";
+          button.classList.remove("armed");
+          button.textContent = "紧急复原";
+        }, 4000);
+        return;
+      }
+      button.dataset.armed = "0";
+      button.classList.remove("armed");
+      button.textContent = "紧急复原";
+      return command("emergencyRestore").then((r) => toast((r && r.summary) || "已紧急复原", "ok"));
+    }
     if (name === "clear-log") { return call("clearLog").then(load); }
     if (name === "export-log") {
       return call("exportLog").then((r) => {
@@ -760,6 +829,7 @@
               <span class="name" title="${esc(a.name)}">${esc(a.display)}${a.count > 1 ? `<span class="count-badge">${a.count} 个进程</span>` : ""}</span>
               <span class="title">${esc(a.name)}${a.instances.find((i) => i.title) ? " · " + esc(a.instances.find((i) => i.title).title) : ""}</span>
             </span>
+            ${a.nameRule ? `<span class="tag on" title="按进程名隐藏：重启后仍生效">应用规则</span>` : ""}
           </button>
         </div>
         <div class="cell pid-col"><span class="num">${a.count > 1 ? a.count + " pid" : a.pids[0]}</span>${a.count > 1 ? (a.injectedStale > 0 ? `<span class="tag warn">旧版</span>` : a.injectedCurrent === a.count ? `<span class="tag on">已注入</span>` : `<span class="tag off">未注入</span>`) : injectTag}</div>
@@ -819,6 +889,7 @@
     const d = state.data;
     $("#log-path").textContent = d.paths.log;
     $("#hotkey-toggle").checked = !!d.config.hotkey;
+    $("#tray-toggle").checked = d.config.closetotray !== 0;
     state.hotkey = !!d.config.hotkey;
 
     $("#ver-version").textContent = d.version.version;
