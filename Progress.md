@@ -286,3 +286,29 @@ otepadVisible=0（此前 2 是因配置线程异步加载导致的判据竞态�
 
 - 场景不含 `pause` 状态与对象类规则（paths/registry 等 5 类）——按需再加。
 - WebView2 挂起只验证了不抛异常与页面可恢复，内存数字需要人工看任务管理器。
+
+## Round 20（2026-11-30 18:05–18:25，完全还原）
+
+**问题**
+
+「紧急复原」只清规则并卸载 DLL，但任务栏样式（`WS_EX_TOOLWINDOW` 翻转）与采集排除（affinity 17）是载荷改在**窗口上**的，
+卸载后不会自己回去——窗口会一直不在任务栏、一直被采集排除，直到进程重启。这正是「其他软件出问题」的来源。
+
+**做了什么**
+
+- 载荷卸载路径新增 `RestoreWindowState()`（`UninitializeRootkit` → `RemoveCTHeader` 之后、`UninitializeHooks` 之前）：
+  逐窗口读 `ctTaskbarStyle` / `ctCaptureAffinity` 两个属性，把扩展样式与 affinity 改回原值并删掉属性；
+  采集排除只清我们自己标记过的窗口（`ctCaptureAffinity`），不动别的程序设的。
+- 控制台把「紧急复原」升级成「完全还原」（`fullRestore`，`emergencyRestore` 保留为别名）：
+  清空 5 类隐藏规则 + 8 类对象规则 + 模式与 `pause` 归零 + 卸载全部载荷，并在摘要里给出卸载数量。
+- 设置页按钮改名为「完全还原」（两次点击确认），托盘菜单同步；新增 CLI `--full-restore`。
+
+**实测（构建 1908）**
+
+- 还原前：`TOOLWINDOW=0x80`（任务栏按钮已移除）、`affinity=17`（采集排除）。
+- 执行完全还原后：`TOOLWINDOW=no`、`affinity=0`、规则子键为空、全机 0 个 ct 头、notepad 进程仍活着。
+- 回归 29/29 PASS（新增 T16：还原前/后的窗口样式与亲和性）。
+
+**没做什么**
+
+- 没有跨进程去改别人的窗口：还原只在被打进载荷的进程内部完成，避免 `SetWindowLongPtr` 跨进程失败/误伤。

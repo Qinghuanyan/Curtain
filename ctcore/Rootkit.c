@@ -95,6 +95,11 @@ VOID UninitializeRootkit()
 		// Remove the ct header.
 		RemoveCTHeader();
 
+		// Put the windows back the way they were (taskbar style, capture exclusion) before the hooks
+		// go away. Without this, a detach would leave windows hidden from the taskbar / captures until
+		// the owning process restarts, which is exactly the "other programs look wrong" symptom.
+		RestoreWindowState();
+
 		// Uninitialize configuration system.
 		UninitializeConfig();
 

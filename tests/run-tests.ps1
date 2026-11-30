@@ -115,6 +115,7 @@ public delegate bool EnumWindowsProc(IntPtr h, IntPtr p);
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
 [DllImport("user32.dll")] public static extern int GetWindowThreadProcessId(IntPtr h, out int pid);
 [DllImport("user32.dll")] public static extern bool GetWindowDisplayAffinity(IntPtr h, out uint a);
+[DllImport("user32.dll")] public static extern IntPtr GetWindowLongPtrW(IntPtr h, int index);
 '@
 
 '=== T1 版本一致性 ==='
@@ -278,6 +279,45 @@ Check '场景保存与应用后规则回到原样' (($saved.result.ok) -and ($ap
 
 $deleted = Invoke-Bridge '{"id":22,"cmd":"deleteProfile","args":{"name":"regress"}}'
 Check '场景可以删除' [bool]$deleted.result.ok "delete=$($deleted.result.summary)"
+
+function Get-ToolWindow([int]$processId) {
+    $script:exStyles = @()
+    [CtTest.U]::EnumWindows({
+            param($h, $l)
+            if ([CtTest.U]::IsWindowVisible($h)) {
+                $p = 0
+                [void][CtTest.U]::GetWindowThreadProcessId($h, [ref]$p)
+                if ($p -eq $processId) {
+                    $style = [CtTest.U]::GetWindowLongPtrW($h, -20)
+                    $script:exStyles += [bool]($style.ToInt64() -band 0x80)
+                }
+            }
+            $true
+        }, [IntPtr]::Zero) | Out-Null
+    return ($script:exStyles -contains $true)
+}
+
+'=== T16 完全还原（规则 + 注入 + 窗口状态） ==='
+# 让目标同时有任务栏移除与采集排除，再一键完全还原：样式与亲和性都必须回到原值。
+Stop-TestNotepads
+Start-Sleep -Milliseconds 300
+$note = Start-TestNotepad
+$pidF = $note.Id
+$null = Invoke-Bridge ('{"id":30,"cmd":"setTaskbar","args":{"name":"notepad.exe","pids":[' + $pidF + '],"desired":true}}')
+$null = Invoke-Bridge ('{"id":31,"cmd":"setCapture","args":{"name":"notepad.exe","pids":[' + $pidF + '],"desired":true}}')
+Start-Sleep -Seconds 6
+$toolBefore = Get-ToolWindow $pidF
+$affBefore = Get-Affinity $pidF
+Check '还原前：任务栏移除与采集排除都生效' ($toolBefore -and ($affBefore -match '17')) "toolwindow=$toolBefore affinity=$affBefore"
+
+$restored = Invoke-Bridge '{"id":32,"cmd":"fullRestore"}'
+Start-Sleep -Seconds 3
+$toolAfter = Get-ToolWindow $pidF
+$affAfter = Get-Affinity $pidF
+$rulesAfter = @('pid', 'process_names', 'capture', 'nocapture', 'taskbar') | Where-Object { Test-Path (Join-Path 'HKLM:\SOFTWARE\$7cconfig' $_) }
+Check '完全还原后窗口样式与亲和性复原' ((-not $toolAfter) -and ($affAfter -match '0') -and ($rulesAfter.Count -eq 0)) "toolwindow=$toolAfter affinity=$affAfter left=$($rulesAfter -join ',')"
+
+Stop-TestNotepads
 
 '=== T13 失效 pid 清理与紧急复原 ==='
 # 造一条指向不存在进程的规则，prunePids 应当把它删掉。

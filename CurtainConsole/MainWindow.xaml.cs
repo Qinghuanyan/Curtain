@@ -44,7 +44,7 @@ public partial class MainWindow : Window
         menu.Items.Add("全部隐藏", null, (_, _) => _ = RunTrayCommand("hideAll"));
         menu.Items.Add("全部恢复", null, (_, _) => _ = RunTrayCommand("restoreAll"));
         menu.Items.Add("暂停 / 恢复（规则保留）", null, (_, _) => _ = RunTrayCommand("togglePause"));
-        menu.Items.Add("紧急复原（清规则 + 脱离注入）", null, (_, _) => _ = RunTrayCommand("emergencyRestore"));
+        menu.Items.Add("完全还原（清规则 + 卸注入 + 还原窗口）", null, (_, _) => _ = RunTrayCommand("fullRestore"));
         menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
         menu.Items.Add("退出", null, (_, _) =>
         {

@@ -34,6 +34,15 @@ public partial class App : System.Windows.Application
             return;
         }
 
+        if (args.Contains("--full-restore"))
+        {
+            // 完全还原：清规则 + 卸载荷（载荷卸载前会把自己的窗口改动还原）。
+            var reply = Bridge.Handle("{\"id\":1,\"cmd\":\"fullRestore\"}");
+            var summary = System.Text.Json.Nodes.JsonNode.Parse(reply)?["result"]?["summary"]?.GetValue<string>();
+            Finish(summary ?? reply);
+            return;
+        }
+
         var pidArg = raw.FirstOrDefault(a => a.StartsWith("--inject-pid=", StringComparison.OrdinalIgnoreCase));
         if (pidArg is not null)
         {

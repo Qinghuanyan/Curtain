@@ -24,5 +24,11 @@ VOID MaintainWindowAffinity();
 /// Re-reads the configuration values if the cached values are older than the cache lifetime.
 /// </summary>
 VOID RefreshWindowAffinityConfig();
+/// <summary>
+/// Puts back everything this module changed on the windows of the current process (taskbar style and
+/// capture exclusion). Called while unloading, before the hooks are detached, so a detach leaves no
+/// trace in other programs' UI.
+/// </summary>
+VOID RestoreWindowState();
 
 #endif

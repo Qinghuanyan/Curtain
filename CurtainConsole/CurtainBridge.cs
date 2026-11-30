@@ -181,7 +181,8 @@ internal static class Bridge
                 return PickWindow();
 
             case "emergencyRestore":
-                return EmergencyRestore();
+            case "fullRestore":
+                return FullRestore();
 
             case "prunePids":
                 return new JsonObject { ["ok"] = true, ["removed"] = PruneDeadPidRules(force: true) };
@@ -450,10 +451,21 @@ internal static class Bridge
         };
     }
 
-    /// <summary>一键复原：清空全部显式规则 + 把所有进程里的载荷卸掉。</summary>
-    private static JsonObject EmergencyRestore()
+    /// <summary>
+    /// 完全还原：清空全部规则（含对象类）、把模式与暂停归零、卸载所有进程里的载荷。
+    /// 载荷在卸载前会把自己改过的窗口属性（任务栏样式、采集排除）还原，所以别的程序看到的界面
+    /// 与注入前一致——不用重启，也不会留下"某个窗口莫名不在任务栏"这种残留。
+    /// </summary>
+    private static JsonObject FullRestore()
     {
+        var injectedBefore = Injector.CountInjected();
+
         foreach (var kind in new[] { "pid", "process_names", "capture", "nocapture", "taskbar" })
+        {
+            DeleteGroup(kind);
+        }
+
+        foreach (var kind in ObjectGroups)
         {
             DeleteGroup(kind);
         }
@@ -472,15 +484,16 @@ internal static class Bridge
 
         LastInjection.Clear();
         InvalidateCaches();
-        AddLog($"紧急复原：规则清空，脱离 {detached} 个进程（失败 {failed}）");
-        RaiseStateChanged("已紧急复原");
+        AddLog($"完全还原：清空规则，卸载 {detached} 个进程的载荷（失败 {failed}）");
+        RaiseStateChanged("已完全还原");
 
         return new JsonObject
         {
             ["ok"] = true,
+            ["injectedBefore"] = injectedBefore,
             ["detached"] = detached,
             ["failed"] = failed,
-            ["summary"] = $"已清空规则并脱离 {detached} 个进程"
+            ["summary"] = $"已完全还原：卸载 {detached} 个进程，规则与窗口状态全部复原"
         };
     }
 

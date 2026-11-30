@@ -228,6 +228,9 @@ VOID ApplyWindowAffinity(HWND hwnd)
 		if (!(GetWindowDisplayAffinity(hwnd, &affinity) && affinity == WDA_EXCLUDEFROMCAPTURE))
 		{
 			SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+
+			// Remember that *we* set it, so unloading only reverts what we did.
+			SetPropW(hwnd, L"ctCaptureAffinity", (HANDLE)1);
 			windowStateApplied = TRUE;
 		}
 	}
@@ -236,6 +239,7 @@ VOID ApplyWindowAffinity(HWND hwnd)
 		if (GetWindowDisplayAffinity(hwnd, &affinity) && affinity == WDA_EXCLUDEFROMCAPTURE)
 		{
 			SetWindowDisplayAffinity(hwnd, WDA_NONE);
+			RemovePropW(hwnd, L"ctCaptureAffinity");
 		}
 	}
 
@@ -297,4 +301,41 @@ VOID MaintainWindowAffinity()
 	// EnumWindows must not be used here: it goes through the NtUserBuildHwndList hook,
 	// which removes the windows of this very process when the process is hidden.
 	EnumerateOwnWindows(ApplyWindowAffinity);
+}
+
+static VOID RestoreWindow(HWND hwnd)
+{
+	if (!hwnd) return;
+
+	// Taskbar / Alt-Tab: put the extended style back exactly as we found it.
+	HANDLE original = GetPropW(hwnd, L"ctTaskbarStyle");
+
+	if (original)
+	{
+		SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (LONG_PTR)original);
+		SetWindowPos(hwnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+		RemovePropW(hwnd, L"ctTaskbarStyle");
+	}
+
+	// Capture exclusion: only clear the windows we marked ourselves.
+	if (GetPropW(hwnd, L"ctCaptureAffinity"))
+	{
+		DWORD affinity = 0;
+
+		if (GetWindowDisplayAffinity(hwnd, &affinity) && affinity == WDA_EXCLUDEFROMCAPTURE)
+		{
+			SetWindowDisplayAffinity(hwnd, WDA_NONE);
+		}
+
+		RemovePropW(hwnd, L"ctCaptureAffinity");
+	}
+}
+
+VOID RestoreWindowState()
+{
+	// Called right before the hooks are detached: everything this module changed on the windows of
+	// the current process (taskbar style, capture exclusion) goes back to its original value, so
+	// unloading leaves no trace in the UI of other programs.
+	EnumerateOwnWindows(RestoreWindow);
+	windowStateApplied = FALSE;
 }

@@ -379,11 +379,12 @@
 
       <div class="card">
         <div class="card-h">
-          <h2>紧急复原</h2>
-          <button class="btn danger" data-cmd="emergency" id="emergency">紧急复原</button>
+          <h2>完全还原</h2>
+          <button class="btn danger" data-cmd="full-restore" id="full-restore">完全还原</button>
         </div>
         <div class="card-b" style="padding-bottom:6px">
-          <p class="note" style="margin:0">清空全部隐藏 / 防截屏 / 任务栏规则，并把 DLL 从所有进程里卸掉。误操作或觉得机器变卡时用这个，不需要重启。</p>
+          <p class="note" style="margin:0">一键回到"装这个工具之前"：清空全部规则（含对象类）、把模式与暂停归零、卸载所有进程里的 DLL；
+            载荷卸载前会把自己改过的任务栏样式与采集排除还原，所以别的程序不会留下"窗口莫名不在任务栏"这类残留。不需要重启。</p>
         </div>
       </div>
 
@@ -721,23 +722,23 @@
       });
     }
     if (name === "pick-window") { return pickWindow(); }
-    if (name === "emergency") {
+    if (name === "full-restore") {
       if (button.dataset.armed !== "1") {
         button.dataset.armed = "1";
         button.classList.add("armed");
-        button.textContent = "再点一次紧急复原";
+        button.textContent = "再点一次完全还原";
         clearTimeout(armedTimer);
         armedTimer = setTimeout(() => {
           button.dataset.armed = "0";
           button.classList.remove("armed");
-          button.textContent = "紧急复原";
+          button.textContent = "完全还原";
         }, 4000);
         return;
       }
       button.dataset.armed = "0";
       button.classList.remove("armed");
-      button.textContent = "紧急复原";
-      return command("emergencyRestore").then((r) => toast((r && r.summary) || "已紧急复原", "ok"));
+      button.textContent = "完全还原";
+      return command("fullRestore").then((r) => toast((r && r.summary) || "已完全还原", "ok"));
     }
     if (name === "clear-log") { return call("clearLog").then(load); }
     if (name === "export-log") {

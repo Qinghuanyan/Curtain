@@ -55,7 +55,8 @@ Windows 用户态（ring 3）的窗口与对象呈现管理工具。它做三件
 
 - 托盘常驻：显示主窗口 / 全部隐藏 / 全部恢复 / 紧急复原 / 退出；关掉窗口默认缩到托盘。
 - 「拾取窗口」：控制台先藏 2.5 秒，把鼠标移到目标窗口上就定位到对应行。
-- 「紧急复原」：清空全部规则并把 DLL 从所有进程卸掉，觉得机器变卡或误操作时用。
+- 「完全还原」：清空全部规则（含对象类）、把模式与暂停归零、卸载所有注入；载荷卸载前会把任务栏样式与采集排除还原，
+  所以别的程序不会留下残留，觉得机器变卡或误操作时用这个（命令行 `--full-restore` 等价）。
 - 失效的 `pid` 规则每 30 秒自动清理一次。
 - 「暂停」：规则保留、只是不生效，适合临时切换；恢复后 3 秒内自动回到原状态。
 - 「场景」：把当前整组规则存成快照（`%APPDATA%\Curtain\profiles.json`），一键切换录课 / 演示 / 全关。
@@ -86,7 +87,7 @@ pwsh -NoProfile -File tools\package.ps1     # -> release/*.zip + SHA256SUMS.txt
 ## 验证
 
 ```powershell
-pwsh -NoProfile -File tests\run-tests.ps1      # 27 项回归（-SkipUi 跳过截图）
+pwsh -NoProfile -File tests\run-tests.ps1      # 29 项回归（-SkipUi 跳过截图）
 pwsh -NoProfile -File tools\rename-gate.ps1    # 期望 GATE: PASS（源码 + 二进制）
 pwsh -NoProfile -File tools\ui-shots.ps1       # 1440 / 1024 / 390 三档截图
 ```
