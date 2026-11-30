@@ -87,7 +87,7 @@ pwsh -NoProfile -File tools\package.ps1     # -> release/*.zip + SHA256SUMS.txt
 ## 验证
 
 ```powershell
-pwsh -NoProfile -File tests\run-tests.ps1      # 29 项回归（-SkipUi 跳过截图）
+pwsh -NoProfile -File tests\run-tests.ps1      # 31 项回归（-SkipUi 跳过截图）
 pwsh -NoProfile -File tools\rename-gate.ps1    # 期望 GATE: PASS（源码 + 二进制）
 pwsh -NoProfile -File tools\ui-shots.ps1       # 1440 / 1024 / 390 三档截图
 ```

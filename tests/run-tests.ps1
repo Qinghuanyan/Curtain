@@ -130,6 +130,9 @@ $stateJson = Invoke-Curtain @('--state')
 $state = (Get-Content (Join-Path $env:TEMP 'curtain-state.json') -Raw | ConvertFrom-Json).result
 Check '状态 JSON 可解析' ($null -ne $state) 'ok'
 Check '载荷构建号来自 DLL' ($state.version.payloadBuild -eq $headerBuild) "payload=$($state.version.payloadBuild) header=$headerBuild"
+# 版本串曾经一直停在 1.9.0，且 BuildInfo.g.cs 无 BOM 时中文会变乱码（· 构建 → 路 鏋勫缓）。
+Check '版本串是 semver' ($state.version.version -match '^\d+\.\d+\.\d+$') "version=$($state.version.version)"
+Check '版本行中文未乱码' (($state.version.display -notmatch '路|鏋') -and ($state.version.display -match '· 构建 ')) "display=$($state.version.display)"
 Check '进程按应用聚合' ($state.apps.Count -gt 0 -and ($state.apps | Where-Object { $_.instances.Count -ge 1 }).Count -eq $state.apps.Count) "apps=$($state.apps.Count)"
 
 '=== T3 改名门禁 ==='

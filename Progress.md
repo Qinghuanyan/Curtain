@@ -312,3 +312,29 @@ otepadVisible=0（此前 2 是因配置线程异步加载导致的判据竞态�
 **没做什么**
 
 - 没有跨进程去改别人的窗口：还原只在被打进载荷的进程内部完成，避免 `SetWindowLongPtr` 跨进程失败/误伤。
+
+## Round 21（2026-11-30 20:25–20:35，版本串与乱码）
+
+**问题**
+
+界面一直显示「1.9.0 · 构建 1908」：`CT_VERSION_STRING` 从 1.9.0 起就没再跟着发版走，只有构建号在涨。
+另外工具提示里的中文变成「1.9.0 路 鏋勫缓 1908」——`BuildInfo.g.cs` 是 UTF-8 无 BOM 写的，
+而 `build-core.bat` 用 Windows PowerShell 5.1 调生成脚本，5.1 按系统 ANSI（GBK）读无 BOM 的 .ps1，
+中文字面量进了 C# 就成乱码，再被写回文件。
+
+**做了什么**
+
+- `ctapi/ctbuild.h`：`CT_VERSION_STRING` 改为 `1.9.4`（跟随 tag）。
+- `tools/gen-build-info.ps1` 与 `tools/bump-build.ps1` 改为带 BOM 保存；`bump-build.ps1` 调生成器改用 `pwsh`，
+  避免 5.1 的 ANSI 解析。
+- 回归新增两条：版本串必须是 semver、`version.display` 不得含乱码（`路` / `鏋`）且必须含「· 构建 」。
+- `tools/update-local.ps1` 追加「刷新本地可运行版本」。
+
+**实测（构建 1910）**
+
+- `--state`：`version=1.9.4 build=1910 payload=1910`，`display=1.9.4 · 构建 1910 · 2026-11-30 20:30`。
+- `tests/run-tests.ps1` 31/31 PASS。
+
+**没做什么**
+
+- 没有把所有历史 tag 的版本串回填（v1.9.0–v1.9.3 的资产保持原样，v1.9.4 起一致）。

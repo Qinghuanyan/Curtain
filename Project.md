@@ -154,7 +154,8 @@ DWORD：`hidecapture`（0 关，默认 / 1 随隐藏进程 / 2 全部）、`hide
 | 全局暂停 | ✅ | 暂停 5 秒后隐藏的 notepad 重新可见；恢复 5 秒后又隐藏；规则一条未丢 |
 | 场景保存/应用 | ✅ | 保存 → 清空规则 → 应用：`process_names` 回到 `notepad.exe`，目标重新隐藏 |
 | 完全还原 | ✅ | 还原前 `toolwindow=True affinity=17`，还原后 `toolwindow=False affinity=0`，规则清空、0 个 ct 头 |
-| 回归脚本 | ✅ | `tests/run-tests.ps1` 29 项全通过 |
+| 版本串 | ✅ | `1.9.4`（此前一直停在 `1.9.0`，与 tag 脱节）；Display 中文无乱码 |
+| 回归脚本 | ✅ | `tests/run-tests.ps1` 31 项全通过 |
 
 ## 已知边界
 
@@ -170,6 +171,7 @@ Win11 记事本把新实例并成标签页，同进程多窗口不是"多实例"
 - 控制台：`dotnet build CurtainConsole\CurtainConsole.csproj -c Release`
 - 全量：`pwsh -NoProfile -File tools\build.ps1`
 - 打包：`pwsh -NoProfile -File tools\package.ps1` → `release/`（self-contained，含 SHA256SUMS.txt）
+- 发版：先改 `ctapi/ctbuild.h` 的 `CT_VERSION_STRING`（跟随 tag），再 `tools\build-core.bat`（递增构建号并重生成 `BuildInfo.g.cs`）
 - 回归：`pwsh -NoProfile -File tests\run-tests.ps1`（只做单进程注入与自注入基准，结束时脱钩并清规则）
 - 性能：`CurtainConsole.exe --bench --mask=1|2|8|none [--dir=…]`（目录 / CPU / 窗口枚举），
   `--state` 会在日志里写两次构建耗时（首次 = 全机认领，第二次 = 界面长驻成本）

@@ -1,4 +1,4 @@
-# 从 ctapi\ctbuild.h 生成 CurtainConsole\BuildInfo.g.cs —— 版本号的单一真源。
+﻿# 从 ctapi\ctbuild.h 生成 CurtainConsole\BuildInfo.g.cs —— 版本号的单一真源。
 # 用法：pwsh -NoProfile -File tools/gen-build-info.ps1
 $ErrorActionPreference = 'Stop'
 
@@ -38,5 +38,7 @@ internal static class BuildInfo
 }
 "@
 
-Set-Content -LiteralPath $target -Value $content -Encoding UTF8
+# 必须写 BOM：Roslyn 在没有 BOM 时按系统 ANSI（GBK）读源码，文件里的中文会变成乱码
+# （BuildInfo.Display 里的「 · 构建 · 」就会显示成「路 鏋勫缓」）。
+[IO.File]::WriteAllText($target, $content, (New-Object System.Text.UTF8Encoding($true)))
 Write-Host "BuildInfo.g.cs -> version=$version build=$number time=$time"

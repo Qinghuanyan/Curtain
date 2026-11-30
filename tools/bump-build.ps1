@@ -1,4 +1,4 @@
-# 递增载荷构建号并刷新构建时间，同时重新生成 CurtainConsole\BuildInfo.g.cs。
+﻿# 递增载荷构建号并刷新构建时间，同时重新生成 CurtainConsole\BuildInfo.g.cs。
 # 每次重建 ctcore 前调用：构建号变了，已注入的旧副本会被注入器识别为"旧版"并自动重注。
 $ErrorActionPreference = 'Stop'
 
@@ -19,5 +19,5 @@ $text = [regex]::Replace($text, '#define\s+CT_BUILD_NUMBER\s+\d+', "#define CT_B
 $text = [regex]::Replace($text, '#define\s+CT_BUILD_TIME\s+"[^"]*"', "#define CT_BUILD_TIME `"$stamp`"")
 Set-Content -LiteralPath $header -Value $text -Encoding UTF8 -NoNewline
 
-& (Join-Path $PSScriptRoot 'gen-build-info.ps1') | Out-Null
+& pwsh -NoProfile -File (Join-Path $PSScriptRoot 'gen-build-info.ps1') | Out-Null
 Write-Host "build $current -> $next ($stamp)"

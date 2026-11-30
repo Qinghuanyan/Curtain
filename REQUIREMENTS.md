@@ -217,3 +217,9 @@
 - 描述：一键回到注入前状态：清空全部规则（5 类隐藏 + 8 类对象）、`hidecapture`/`hidetaskbar`/`pause` 归零、
   卸载所有进程里的载荷；载荷卸载前把自己改过的任务栏样式与采集排除还原（只清自己标记过的窗口）。
 - 状态：done（还原后 `toolwindow=False affinity=0`、规则为空、全机 0 个 ct 头）
+
+## REQ-035 — 版本串随发版更新且不得乱码
+- 时间：2026-11-30 20:25
+- 描述：`CT_VERSION_STRING` 必须跟随发布 tag（此前停在 1.9.0）；`BuildInfo.g.cs` 必须以带 BOM 的 UTF-8 写入
+  （Windows PowerShell 5.1 无 BOM 时按 GBK 解析，会把「· 构建 ·」写成「路 鏋勫缓」）。
+- 状态：done（1.9.4 / 1910，display 正确；回归新增 semver 与乱码两条判据）
