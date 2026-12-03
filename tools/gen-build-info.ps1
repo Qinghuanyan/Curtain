@@ -41,4 +41,22 @@ internal static class BuildInfo
 # 必须写 BOM：Roslyn 在没有 BOM 时按系统 ANSI（GBK）读源码，文件里的中文会变成乱码
 # （BuildInfo.Display 里的「 · 构建 · 」就会显示成「路 鏋勫缓」）。
 [IO.File]::WriteAllText($target, $content, (New-Object System.Text.UTF8Encoding($true)))
+
+# 同时生成 MSBuild 版本属性，让 exe/dll 的文件属性与界面显示的版本一致。
+# FileVersion 必须是 4 段纯数字；版本串带后缀时只写 Version/InformationalVersion。
+$propsTarget = Join-Path $root 'CurtainConsole\Version.g.props'
+$fileVersion = "$version.$number"
+if ($fileVersion -notmatch '^\d+\.\d+\.\d+\.\d+$') { $fileVersion = '' }
+$propsLines = @(
+    '<Project>',
+    '  <!-- 由 tools/gen-build-info.ps1 从 ctapi/ctbuild.h 生成，不要手工编辑。 -->',
+    '  <PropertyGroup>',
+    "    <Version>$version</Version>"
+)
+if ($fileVersion) { $propsLines += "    <FileVersion>$fileVersion</FileVersion>" }
+$propsLines += "    <InformationalVersion>$version+$number</InformationalVersion>"
+$propsLines += @('  </PropertyGroup>', '</Project>')
+[IO.File]::WriteAllText($propsTarget, ($propsLines -join "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
+
 Write-Host "BuildInfo.g.cs -> version=$version build=$number time=$time"
+Write-Host "Version.g.props -> $version / $fileVersion / $version+$number"

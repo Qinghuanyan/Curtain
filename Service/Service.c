@@ -1,6 +1,7 @@
 #include "Service.h"
 #include "Unhook.h"
 #include "ctdef.h"
+#include "ctbuild.h"
 #include "ctwin.h"
 #include "ctconfig.h"
 #include "ctprocess.h"
@@ -44,7 +45,9 @@ BOOL InitializeService()
 	}
 
 	// Write the ct header.
-	if (!WriteCTHeader(CT_SERVICE_SIGNATURE, DetachService)) return FALSE;
+	// The service is not a feature payload: it installs no hook mask, only its build identity,
+	// so a stale in-memory service copy can still be recognised.
+	if (!WriteCTHeader(CT_SERVICE_SIGNATURE, DetachService, (WORD)CT_BUILD_NUMBER, 0)) return FALSE;
 
 	EnabledDebugPrivilege();
 

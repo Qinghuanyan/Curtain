@@ -72,18 +72,19 @@ Windows 用户态（ring 3）的窗口与对象呈现管理工具。它做三件
 ## 构建
 
 ```powershell
-# C 侧（必须 Rebuild：本机 TrackFileAccess=false 下增量检查不可靠）
-cmd /c tools\build-core.bat
+# 一次构建：递增构建号 -> 载荷 DLL -> Stager -> 控制台
+# （Windows PowerShell 5.1 与 pwsh 7 都能跑；本机 TrackFileAccess=false，C++ 侧一律 Rebuild）
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\build.ps1
 
-# 控制台（.NET 8 SDK；WebView2 包）
-dotnet build CurtainConsole\CurtainConsole.csproj -c Release
+# 打包（self-contained，目标机无需 .NET）-> release/*.zip + SHA256SUMS.txt
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\package.ps1
 
-# 全量 + 打包（self-contained，目标机无需 .NET）
-pwsh -NoProfile -File tools\build.ps1
-pwsh -NoProfile -File tools\package.ps1     # -> release/*.zip + SHA256SUMS.txt
+# 上游遗留链（Service / Install / Uninstall）默认不构建（当前形态用不到），但保持可编译；
+# 需要时加 -IncludeLegacy
 ```
 
-每次构建会自动递增 `ctapi/ctbuild.h` 的构建号并重新生成 `CurtainConsole/BuildInfo.g.cs`；
+每次构建会自动递增 `ctapi/ctbuild.h` 的构建号，并重新生成 `CurtainConsole/BuildInfo.g.cs` 与
+`CurtainConsole/Version.g.props`（后者让 exe/dll 的文件属性版本与界面显示一致）；
 已注入的旧副本会被识别为「旧版」并在下次注入时自动替换。
 
 ## 性能

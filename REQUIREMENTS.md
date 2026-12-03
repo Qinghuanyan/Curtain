@@ -294,3 +294,30 @@
 - 描述：提供 Inno Setup 安装器脚本（注册卸载项、静默安装、卸载前完全还原）、winget 清单生成脚本；
   `Setup.cmd` 自提权并注册「应用和功能」条目。
 - 状态：done（脚本已落地；本机未装 Inno Setup，未产出 exe）
+
+## REQ-049 — 行内开关去文字与界面体检（可读性 / 热区 / 窄屏）
+- 时间：2026-12-04 00:10
+- 描述：进程行三个开关去掉常驻状态字（可见 / 在任务栏 / 可采集 / 已排除），只留开关本体，
+  瞬时态（处理中… / 部分 n/m）保留；`--faint` 由 `#6b7480` 提到 `#8b93a1` 并补齐 placeholder 颜色；
+  点击目标桌面 40px、≤560 宽 44px；390 宽三开关并排一行；新增跳到主内容 skip link 与搜索清除按钮；
+  列宽 132/124/124 → 104/100/100（≤1000 断点 96/92/92）。
+- 状态：done（1440/1180/1024/820/768/390 实测：对比度失败 0、横向溢出 0）
+
+## REQ-050 — 构建脚本可移植与文件属性版本同步
+- 时间：2026-12-04 01:50
+- 描述：`tools/build.ps1` 改为 PS 5.1 / 7 通用（去掉 here-string 依赖，直接捕获 cmd 输出与退出码，
+  日志缺失不再抛解析错）；默认只构建载荷 + Stager + 控制台，上游 Service / Install / Uninstall 链改为
+  `-IncludeLegacy` 可选（`Service.c:47` 与 ctapi `WriteCTHeader` 签名已漂移，编译报 C2198）；
+  vcvars 导出的 `Platform=x64` 在 dotnet 前清空，控制台产物回到 `bin\Release`；
+  `tools/gen-build-info.ps1` 另生成 `CurtainConsole/Version.g.props`，exe/dll 文件属性与界面版本一致；
+  `tools/package.ps1` 加 UTF-8 BOM 以在 PS 5.1 下正确解码，并去掉对可能过期的 console bin 的预检查。
+- 状态：done（PS 5.1 下 BUILD_OK，构建号 1917→1919；`FileVersion 1.9.8.1919`、`ProductVersion 1.9.8+1919.<sha>`）
+
+## REQ-051 — 上游遗留链（Service / Install / Uninstall）修复
+- 时间：2026-12-04 02:05
+- 描述：`Service\Service.c` 的 `WriteCTHeader` 调用补齐 `buildNumber` / `featureMask`（服务不是功能载荷，掩码传 0，
+  只写构建号用于旧副本识别），并显式 `#include "ctbuild.h"`；`Install` / `Uninstall` / `Uninstall64` 补
+  `ReflectiveDllMain` 共享项——它们共享的 `ctapi\ctprocess.c` 依赖 `ReflectiveDllMain.h`（Service 早已导入，安装器漏了）。
+  因此 `build.ps1 -IncludeLegacy` 全链可编译。取代 REQ-050 中「上游链与 ctapi 签名漂移、默认不构建」的表述：
+  链已修复，但仍保持默认不构建（当前形态不需要）。
+- 状态：done（构建号 1923，BUILD_OK：Service64 / Service32 / Install / Uninstall64 / Uninstall 全部产出）

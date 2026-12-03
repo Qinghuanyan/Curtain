@@ -14,6 +14,14 @@
 
 ## Recent Changes
 
+- 2026-12-04：上游遗留链修复——`Service.c` 补 `WriteCTHeader` 的 build/mask 参数与 `ctbuild.h`，
+  `Install`/`Uninstall`/`Uninstall64` 补 `ReflectiveDllMain` 共享项；`build.ps1 -IncludeLegacy` 全链 BUILD_OK（1923）。
+- 2026-12-04：构建链修复——`build.ps1` 在 PS 5.1/7 下都能跑（1917→1919 实测 BUILD_OK），默认不再编上游
+  Service/Install 遗留链（`-IncludeLegacy` 可选，其 `WriteCTHeader` 调用已漂移）；`gen-build-info` 额外产出
+  `Version.g.props`，exe 文件属性变成 `1.9.8.1919`；`package.ps1` 补 BOM 后可被 5.1 解析。
+- 2026-12-04：界面体检 P1–P3 全量落地——行内开关去掉「可见 / 在任务栏 / 可采集」，只留开关（瞬时态保留）；
+  `--faint` 3.7:1 → 5.9:1、placeholder 同色；桌面按钮 40px / 移动 44px；390 三开关一行；
+  skip link 与搜索清除按钮；六档实测对比度失败 0、横向溢出 0。
 - 2026-11-29：Round 17 —— 性能优化（见下）；19 项回归全通过，机器已清空。
 - 2026-11-29：Round 16 —— 完成 HANDOFF 四批 13 项（hook 掩码、PID 粒度、390 布局、版本校验、三态、
   回滚、聚合、热键、toast/空态/骨架、日志、回归脚本、CI）。

@@ -14,8 +14,11 @@
     <ApplicationIcon>Assets\curtain.ico</ApplicationIcon>
   </PropertyGroup>
 
+  <!-- 版本号单一真源：tools/gen-build-info.ps1 从 ctapi/ctbuild.h 生成 Version.g.props -->
+  <Import Project="Version.g.props" Condition="Exists('Version.g.props')" />
+
   <PropertyGroup>
-    <Version>0.1.0</Version>
+    <Version Condition="'$(Version)' == ''">0.1.0</Version>
     <Product>Curtain Console</Product>
     <Description>Curtain 呈现管理控制台</Description>
   </PropertyGroup>

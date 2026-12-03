@@ -1,18 +1,20 @@
-# 打包：便携版 + 安装包（都不依赖常驻服务；注入由控制台按需完成）
+﻿# 打包：便携版 + 安装包（都不依赖常驻服务；注入由控制台按需完成）
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
 $dist = Join-Path $root 'release'
-$consoleOut = Join-Path $root 'CurtainConsole\bin\Release\net8.0-windows'
 $coreX64 = Join-Path $root '$Build\ctcore-x64.dll'
 $coreX86 = Join-Path $root '$Build\ctcore-x86.dll'
 
 $headerText = Get-Content (Join-Path $root 'ctapi\ctbuild.h') -Raw
 $version = [regex]::Match($headerText, '#define\s+CT_VERSION_STRING\s+"([^"]+)"').Groups[1].Value
 
-foreach ($p in @($consoleOut, $coreX64, $coreX86)) {
-    if (-not (Test-Path $p)) { throw "缺少构建产物：$p（先跑 tools/build.ps1 与 tools/build-core.bat）" }
+# 控制台不在这里检查：下面的 dotnet publish 会现场编译，bin 目录可能因 Platform 变量落在别的路径。
+foreach ($p in @($coreX64, $coreX86)) {
+    if (-not (Test-Path $p)) { throw "缺少构建产物：$p（先跑 tools/build.ps1）" }
 }
+$payloadInfo = (Get-ChildItem $coreX64, $coreX86 | ForEach-Object { $_.Name + '@' + $_.LastWriteTime.ToString('MM-dd HH:mm') }) -join ', '
+Write-Host ('payload: ' + $payloadInfo)
 
 if (Test-Path $dist) { Remove-Item $dist -Recurse -Force }
 New-Item -ItemType Directory -Path $dist | Out-Null

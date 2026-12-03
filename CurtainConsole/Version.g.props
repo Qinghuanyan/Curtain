@@ -1,0 +1,8 @@
+<Project>
+  <!-- 由 tools/gen-build-info.ps1 从 ctapi/ctbuild.h 生成，不要手工编辑。 -->
+  <PropertyGroup>
+    <Version>1.9.8</Version>
+    <FileVersion>1.9.8.1923</FileVersion>
+    <InformationalVersion>1.9.8+1923</InformationalVersion>
+  </PropertyGroup>
+</Project>
