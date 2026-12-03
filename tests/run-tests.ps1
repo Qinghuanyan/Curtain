@@ -115,6 +115,12 @@ function Clear-PidRules {
     Remove-Item (Join-Path $cfg 'pid') -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+
+# 测试会改写/清空配置键，开始前先把现有规则整体导出，结束时原样恢复（别把用户的规则测没了）。
+$cfgSnapshot = Join-Path $env:TEMP 'curtain-config-snapshot.reg'
+if (Test-Path 'HKLM:\SOFTWARE\$7cconfig') {
+    & reg export 'HKLM\SOFTWARE\$7cconfig' $cfgSnapshot /y | Out-Null
+}
 if (-not (Test-Path $exe)) { throw "缺少控制台产物：$exe（先跑 tools\build-core.bat 与 dotnet build）" }
 
 Add-Type -Namespace CtTest -Name U -MemberDefinition @'
@@ -407,6 +413,11 @@ $detach = Invoke-Curtain @('--detach-all')
 Start-Sleep -Milliseconds 800
 $scan = & pwsh -NoProfile -File (Join-Path $root 'tools\scan-injected.ps1') 2>&1 | Out-String
 Check '脱钩后全机 0 个 ct 头' ($scan -match '(?m)^none\s*$') $detach.Trim()
+
+# 恢复测试前的规则快照（用户原本的隐藏/采集规则不能被测试清掉）。
+if (Test-Path $cfgSnapshot) {
+    & reg import $cfgSnapshot | Out-Null
+}
 
 if (-not $SkipUi) {
     '=== T10 界面三档截图 ==='

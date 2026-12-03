@@ -400,3 +400,9 @@ otepadVisible=0（此前 2 是因配置线程异步加载导致的判据竞态�
 
 - 诊断过程中临时改动过用户自己的规则（`DSH NEXT.exe` 的 capture/process_names/taskbar 与 `nocapture` 的
   chrome/msedge），已按原样逐条恢复。
+
+**补充（同日）**
+
+- 回归脚本开始前用 `reg export` 备份配置键、结束时 `reg import` 还原：测试再也
+  不会把用户自己的规则（如 `DSH NEXT.exe` 的隐藏/采集）清掉——这轮诊断中曾因此误删过用户的规则，
+  已恢复并加了这个保护。
