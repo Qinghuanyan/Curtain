@@ -163,6 +163,7 @@ DWORD：`hidecapture`（0 关，默认 / 1 随隐藏进程 / 2 全部）、`hide
 | Edge 采集排除 | ✅ | 只注入窗口宿主（1 个进程），affinity=17；其余 15 个 msedge 子进程零注入 |
 | 隐藏不再注入目标 | ✅ | 行级隐藏后目标 `header=none`，`--probe` 仍看不到它（观察者生效） |
 | 桌面窗口 >512 | ✅ | `EnumerateOwnWindows` 缓冲不足时自动扩容重试（原先直接放弃，导致采集/任务栏静默失效） |
+| 注入状态来自真实扫描 | ✅ | 全新控制台进程 `--state` 能读到已存在的 header（`injected=1`，行 `current`） |
 | 回归脚本 | ✅ | `tests/run-tests.ps1` 38 项全通过 |
 
 ## 已知边界

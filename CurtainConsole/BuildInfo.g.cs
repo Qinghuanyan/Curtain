@@ -5,8 +5,8 @@ namespace Curtain;
 
 internal static class BuildInfo
 {
-    public const string Version = "1.9.6";
-    public const int Number = 1913;
-    public const string BuildTime = "2026-12-03 16:29";
-    public const string Display = "1.9.6 · 构建 1913 · 2026-12-03 16:29";
+    public const string Version = "1.9.7";
+    public const int Number = 1914;
+    public const string BuildTime = "2026-12-03 22:50";
+    public const string Display = "1.9.7 · 构建 1914 · 2026-12-03 22:50";
 }

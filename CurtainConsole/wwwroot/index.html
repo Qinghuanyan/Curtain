@@ -976,9 +976,15 @@
     const hideEffective = observers > 0;
     const injectEffective = a.injectedCurrent > 0;
     const failure = (a.instances.map((i) => i.lastResult).filter(Boolean))[0];
-    const retry = (!pending && a.injectedCurrent === 0 && (a.hidden || a.nameRule))
+    // 只有窗口类规则（采集/任务栏）才需要"注入目标进程"；纯隐藏靠观察者过滤，
+    // 目标没 DLL 是正常的，不能再显示"未注入"（那会让人以为隐藏没生效）。
+    const needsTarget = !!(a.capture || a.taskbar);
+    const retry = (!pending && needsTarget && a.injectedCurrent === 0)
       ? `<button class="btn ghost" data-retry-pids="${a.pids.join(',')}" title="按当前规则重试注入">重试</button>`
       : "";
+    const observerTag = observers > 0
+      ? `<span class="tag on" title="隐藏由 explorer / 任务管理器里的 hook 过滤">观察者已注入</span>`
+      : `<span class="tag bad" title="观察者未注入，隐藏看不到效果">观察者未就绪</span>`;
     const injectTag = pending
       ? `<span class="tag warn">处理中</span>`
       : a.injectedStale > 0
@@ -989,7 +995,7 @@
             ? `<span class="tag">已注入 ${a.injectedCurrent}/${a.count}</span>`
             : failure
               ? `<span class="tag bad">${esc(failure)}</span>${retry}`
-              : `<span class="tag off">未注入</span>`;
+              : needsTarget ? `<span class="tag off">未注入</span>` : observerTag;
 
     const instanceRows = expanded ? `
       <div class="instances">
