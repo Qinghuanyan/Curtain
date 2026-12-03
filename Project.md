@@ -45,8 +45,9 @@ Windows 用户态（ring 3）的窗口与对象呈现管理工具：把指定进
 | `0x4` | 采集排除 / 任务栏 | 不装 hook；启用窗口亲和性与样式维护线程 |
 | `0x8` | 文件/注册表/服务/网络/用户 | `NtQueryDirectoryFile(Ex)`、`NtQueryKey`、`NtEnumerateKey/ValueKey`、`EnumServicesStatus*`、`NtDeviceIoControlFile`、`samlib`、`amsi` |
 
-**掩码分配（性能关键）**：隐藏一个进程只给它 `0x1`；观察者（explorer / 任务管理器）给 `0x1|0x2`
-（它们要过滤窗口列表）；`0x4` 只在设置了 capture / taskbar 规则时安装。
+**掩码分配（性能关键）**：进程隐藏**只注入观察者**（explorer / 任务管理器，`0x1|0x2`），目标进程一个都不碰——
+查询结果由查询者进程的 hook 过滤。窗口相关（采集排除 / 任务栏）只注入**窗口宿主**进程（`0x2|0x4`），
+不碰 Chromium 的 renderer/GPU 子进程；`0x4` 只在有 capture / taskbar 规则时安装。
 `hidecapture` 默认 **0（关）**，不再默认给每个被隐藏应用挂窗口 hook。
 `CT_LOAD_PARAMS` 的 `Magic` 不匹配（旧调用方直接传 DLL 缓冲）时反射加载器直接返回 FALSE，不误读。
 
@@ -159,6 +160,9 @@ DWORD：`hidecapture`（0 关，默认 / 1 随隐藏进程 / 2 全部）、`hide
 | 场景含对象与 schema | ✅ | `profiles.json` `schema=1`，应用后 `paths` 规则恢复 |
 | 日志轮转 | ✅ | 单文件写到 6MB 自动切成 `.log.1` |
 | 更新检查 | ✅ | 读到最新 release tag（`latest=1.9.4`），失败只记结果不弹窗 |
+| Edge 采集排除 | ✅ | 只注入窗口宿主（1 个进程），affinity=17；其余 15 个 msedge 子进程零注入 |
+| 隐藏不再注入目标 | ✅ | 行级隐藏后目标 `header=none`，`--probe` 仍看不到它（观察者生效） |
+| 桌面窗口 >512 | ✅ | `EnumerateOwnWindows` 缓冲不足时自动扩容重试（原先直接放弃，导致采集/任务栏静默失效） |
 | 回归脚本 | ✅ | `tests/run-tests.ps1` 38 项全通过 |
 
 ## 已知边界

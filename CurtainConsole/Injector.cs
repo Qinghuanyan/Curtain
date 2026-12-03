@@ -154,7 +154,7 @@ internal static class Injector
     /// <summary>
     /// 注入一个进程。已注入但不是当前构建/掩码时先 detach 再注入，保证内存里跑的是当前载荷。
     /// </summary>
-    public static InjectOutcome InjectOne(int processId, string dll64Path, string dll32Path, int featureMask)
+    public static InjectOutcome InjectOne(int processId, string dll64Path, string dll32Path, int featureMask, bool force = false)
     {
         if (featureMask <= 0) featureMask = FeatureAll;
 
@@ -185,7 +185,7 @@ internal static class Injector
                 var existing = ReadHeader(handle, imageBase);
                 if (existing.Present)
                 {
-                    if (existing.Build == PayloadBuild && existing.Mask == featureMask)
+                    if (!force && existing.Build == PayloadBuild && existing.Mask == featureMask)
                     {
                         return new InjectOutcome(InjectStatus.AlreadyCurrent,
                             $"header build={existing.Build} mask=0x{existing.Mask:X}");

@@ -363,3 +363,40 @@ otepadVisible=0（此前 2 是因配置线程异步加载导致的判据竞态�
 
 - 回归 **38/38 PASS**；对象增删、场景 `schema=1`+对象恢复、日志切分、更新检查均单独验证。
 - 三档截图 1440/1024/390 通过；测试结束 notepad/ping/Curtain 进程均为 0，全机 0 个 ct 头。
+
+## Round 23（2026-12-01 ~ 12-03，注入面收窄 + 大桌面修复）
+
+**用户反馈**
+
+隐藏 Edge 后仍被录屏捕获；并且"一注入浏览器就像重启/需要刷新"。
+
+**根因（两条，都有实测）**
+
+1. **隐藏与采集排排除是两条路**：`隐藏进程` 只改 `NtQuerySystemInformation` 的返回，不碰窗口；
+   `防截屏` 才调用 `SetWindowDisplayAffinity(17)`，而且必须由窗口所属进程自己调用（外部进程调用返回 err=5）。
+2. **`EnumerateOwnWindows` 在窗口超过 512 个时直接放弃**：`NtUserBuildHwndList` 返回
+   `STATUS_BUFFER_TOO_SMALL (0xC0000023)`，旧代码 `return`，于是窗口维护（采集排除 / 任务栏）在
+   "开了很多程序"的桌面上静默失效。实测桌面 530 个窗口时不复现采集排除，加日志抓到该状态码。
+3. **注入面过大**：隐藏/防截屏会把同名所有进程都注入，Edge 的 renderer/GPU 子进程被 Detours 打扰，
+   表现为标签页重载（"像重启"）。
+
+**改了什么**
+
+- `EnumerateOwnWindows`：缓冲不足时按返回的 count 扩容重试（最多 4 轮，上限 16384，堆分配）。
+- 隐藏：只 `SyncObservers`，目标进程零注入；`DesiredMaskFor` 对目标不再返回隐藏位。
+- 采集/任务栏：新增 `WindowOwners()`，只注入拥有可见窗口的进程。
+- 规则变更后对窗口宿主 `InjectOne(..., force:true)`（先卸后注），不再等配置线程自愈。
+- 界面：行上区分"已隐藏 / 已隐藏·未生效（观察者没注入）"、"已排除 / 已排除·未注入"；
+  横幅改为按观察者是否就绪判断。
+
+**实测（构建 1913 / 1.9.6）**
+
+- Edge（16 个进程）：只窗口宿主 1 个带 header（mask 0x6），affinity=17；其余子进程 header=none。
+- notepad：`hidecapture=2` + mask 0x6 → affinity=17（桌面 530 窗口时同样成立）。
+- 隐藏：行级隐藏后目标 header=none，`--probe` 仍看不到（观察者过滤）。
+- 回归 38/38 PASS。
+
+**说明**
+
+- 诊断过程中临时改动过用户自己的规则（`DSH NEXT.exe` 的 capture/process_names/taskbar 与 `nocapture` 的
+  chrome/msedge），已按原样逐条恢复。

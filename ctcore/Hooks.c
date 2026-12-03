@@ -742,9 +742,14 @@ static BOOL CALLBACK EnumerateOwnWindowsCallback(HWND hwnd, LPARAM parameter)
 }
 VOID EnumerateOwnWindows(VOID (*callback)(HWND))
 {
-	HWND windows[512];
+	HWND stackWindows[512];
+	HWND* windows = stackWindows;
+	ULONG capacity = 512;
 	ULONG count = 0;
 	DWORD processId = GetCurrentProcessId();
+	NTSTATUS status = 0;
+	BOOL onHeap = FALSE;
+	ULONG round;
 
 	if (!callback) return;
 
@@ -756,17 +761,56 @@ VOID EnumerateOwnWindows(VOID (*callback)(HWND))
 		return;
 	}
 
-	if (!NT_SUCCESS(OriginalNtUserBuildHwndList(NULL, NULL, TRUE, FALSE, 0, 512, windows, &count))) return;
-
-	for (ULONG i = 0; i < count; i++)
+	for (round = 0; round < 4; round++)
 	{
-		DWORD windowProcessId = 0;
+		status = OriginalNtUserBuildHwndList(NULL, NULL, TRUE, FALSE, 0, capacity, windows, &count);
 
-		if (GetWindowThreadProcessId(windows[i], &windowProcessId) && windowProcessId == processId)
+		if (NT_SUCCESS(status)) break;
+
+		// STATUS_BUFFER_TOO_SMALL: this desktop has more windows than our buffer. Grow and retry.
+		// Without this, capture exclusion and taskbar removal silently stop working on desktops
+		// with a few hundred windows open (the old code just returned).
+		if ((ULONG)status != 0xC0000023UL)
 		{
-			callback(windows[i]);
+			if (onHeap) FREE(windows);
+			return;
+		}
+
+		if (onHeap) FREE(windows);
+
+		capacity = (count > capacity ? count : capacity) + 128;
+		if (capacity > 16384)
+		{
+			windows = stackWindows;
+			onHeap = FALSE;
+			break;
+		}
+
+		windows = NEW_ARRAY(HWND, capacity);
+		if (!windows)
+		{
+			windows = stackWindows;
+			onHeap = FALSE;
+			break;
+		}
+
+		onHeap = TRUE;
+	}
+
+	if (NT_SUCCESS(status))
+	{
+		for (ULONG i = 0; i < count; i++)
+		{
+			DWORD windowProcessId = 0;
+
+			if (GetWindowThreadProcessId(windows[i], &windowProcessId) && windowProcessId == processId)
+			{
+				callback(windows[i]);
+			}
 		}
 	}
+
+	if (onHeap) FREE(windows);
 }
 static NTSTATUS NTAPI HookedNtUserBuildHwndList(HDESK desktop, HWND hwndNext, BOOL enumChildren, BOOL removeImmersive, DWORD threadID, ULONG maxItems, HWND *itemBuffer, PULONG itemCount)
 {

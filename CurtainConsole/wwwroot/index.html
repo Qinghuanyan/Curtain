@@ -863,13 +863,13 @@
     $("#cfgPath").textContent = d.paths.config;
     $("#count").textContent = `${d.apps.length} 个应用 / ${d.apps.reduce((n, a) => n + a.count, 0)} 个进程 · 已注入 ${d.injected}${d.injectedStale ? `（旧版 ${d.injectedStale}）` : ""}`;
 
-    const summary = d.ruleSummary || { hiddenRules: 0, injected: 0 };
+    const summary = d.ruleSummary || { hiddenRules: 0, injected: 0, observers: 0 };
     const banner = $("#stale-banner");
     if (banner) {
-      const stale = (summary.hiddenRules || 0) > 0 && (summary.injected || 0) === 0;
+      const stale = (summary.hiddenRules || 0) > 0 && (summary.observers || 0) === 0;
       banner.hidden = !stale;
       const text = $("#stale-text");
-      if (text && stale) text.textContent = `当前有 ${summary.hiddenRules} 条规则，但没有任何进程被注入（重启或重装后会出现）。`;
+      if (text && stale) text.textContent = `当前有 ${summary.hiddenRules} 条隐藏规则，但观察者（explorer / 任务管理器）还没注入，所以看不到隐藏效果。`;
     }
 
     const paused = !!(d.config && d.config.paused);
@@ -972,6 +972,9 @@
     const selected = state.selKey === a.key;
     const partial = a.hiddenCount > 0 && a.hiddenCount < a.count;
     const pending = a.pids.some((p) => state.pending.has(Number(p)));
+    const observers = ((state.data && state.data.ruleSummary) || {}).observers || 0;
+    const hideEffective = observers > 0;
+    const injectEffective = a.injectedCurrent > 0;
     const failure = (a.instances.map((i) => i.lastResult).filter(Boolean))[0];
     const retry = (!pending && a.injectedCurrent === 0 && (a.hidden || a.nameRule))
       ? `<button class="btn ghost" data-retry-pids="${a.pids.join(',')}" title="按当前规则重试注入">重试</button>`
@@ -1025,21 +1028,21 @@
           <label class="sw" title="${a.count > 1 ? "切换整组（" + a.count + " 个进程）" : "隐藏这个进程"}">
             <span class="lbl">隐藏进程</span>
             <input type="checkbox" data-hide-group="${esc(a.key)}" ${a.hidden ? "checked" : ""} aria-label="隐藏 ${esc(a.display)}" />
-            <span class="track"></span><span class="st">${pending ? "处理中…" : a.hidden ? "已隐藏" : partial ? `部分 ${a.hiddenCount}/${a.count}` : "可见"}</span>
+            <span class="track"></span><span class="st">${pending ? "处理中…" : a.hidden ? (hideEffective ? "已隐藏" : "已隐藏·未生效") : partial ? `部分 ${a.hiddenCount}/${a.count}` : "可见"}</span>
           </label>
         </div>
         <div class="cell swcell">
           <label class="sw" title="从任务栏与 Alt-Tab 中移除（窗口仍可用）">
             <span class="lbl">任务栏</span>
             <input type="checkbox" data-taskbar-group="${esc(a.key)}" ${a.taskbar ? "checked" : ""} aria-label="隐藏任务栏 ${esc(a.display)}" />
-            <span class="track"></span><span class="st">${a.taskbar ? "已隐藏" : "在任务栏"}</span>
+            <span class="track"></span><span class="st">${a.taskbar ? (injectEffective ? "已隐藏" : "已隐藏·未注入") : "在任务栏"}</span>
           </label>
         </div>
         <div class="cell swcell">
           <label class="sw" title="${a.count === 1 && a.instances[0].captureOverride ? "逐进程覆盖" : "跟随全局模式"}">
             <span class="lbl">防截屏</span>
             <input type="checkbox" data-capture-group="${esc(a.key)}" ${a.capture ? "checked" : ""} aria-label="窗口防截屏 ${esc(a.display)}" />
-            <span class="track"></span><span class="st">${a.capture ? "已排除" : "可采集"}</span>
+            <span class="track"></span><span class="st">${a.capture ? (injectEffective ? "已排除" : "已排除·未注入") : "可采集"}</span>
           </label>
         </div>
       </div>
@@ -1196,7 +1199,7 @@
       injectedStale: 0,
       pending: [],
       profiles: [],
-      ruleSummary: { hiddenRules: 0, injected: 0, paused: 0 },
+      ruleSummary: { hiddenRules: 1, injected: 1, observers: 1, paused: 0 },
       update: { checked: false, hasUpdate: false, latest: "1.9.4" },
       elevated: true,
       objects: [

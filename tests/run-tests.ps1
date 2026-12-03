@@ -244,7 +244,9 @@ if (Test-Path $nameKey) {
     $nameRules = (Get-Item $nameKey).GetValueNames() | ForEach-Object { (Get-ItemProperty $nameKey).$_ }
 }
 $h3 = Get-Header $pidN
-Check '按应用规则写入 process_names' (($nameRules -contains 'notepad.exe') -and $h3.Present) "rules=$($nameRules -join ',') header=$($h3.Present)"
+$probeApp = Invoke-Curtain @('--probe=notepad')
+$appHidden = ($probeApp -match 'after=\[\]')
+Check '按应用规则隐藏且目标不被注入' (($nameRules -contains 'notepad.exe') -and (-not $h3.Present) -and $appHidden) "rules=$($nameRules -join ',') header=$($h3.Present) probe=$($probeApp.Trim())"
 
 $appOff = Invoke-Bridge ('{"id":13,"cmd":"setHideApp","args":{"name":"notepad.exe","pids":[' + $pidN + '],"desired":false}}')
 Start-Sleep -Seconds 2

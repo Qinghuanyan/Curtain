@@ -379,8 +379,8 @@ internal static class Bridge
 
             AddLog($"隐藏应用 {name}（进程名规则，{targets.Count} 个进程）");
 
-            QueueInjection(targets, Injector.FeatureHideProcess, $"隐藏应用 {name}", null,
-                () => SyncObservers(forceObjects: false));
+            // 只需要观察者注入；目标进程一个都不碰。
+            SyncObservers(forceObjects: false);
 
             return $"已隐藏 {name}（{targets.Count} 个进程，重启后仍生效）";
         }
@@ -395,6 +395,24 @@ internal static class Bridge
         });
 
         return $"已恢复 {name}";
+    }
+
+    /// <summary>
+    /// 只保留"自己拥有可见窗口"的进程。窗口样式与采集排除必须由窗口所属进程设置，
+    /// 把同名子进程（Chromium 的 renderer/GPU）一起注入既无效又危险。
+    /// </summary>
+    private static List<int> WindowOwners(IEnumerable<int> pids)
+    {
+        var owners = new List<int>();
+
+        foreach (var pid in pids.Distinct())
+        {
+            if (pid <= 0) continue;
+            if (CountWindowsOf(pid) > 0) owners.Add(pid);
+        }
+
+        // 一个都没有时退回原集合，避免"全都过滤掉"导致规则像没生效。
+        return owners.Count > 0 ? owners : pids.Distinct().ToList();
     }
 
     // ------------------------------------------------------------------ 失效规则清理
@@ -434,6 +452,29 @@ internal static class Bridge
         }
 
         return removed;
+    }
+
+    /// <summary>观察者（explorer / 任务管理器）里已经注入的个数——进程隐藏是否真的生效看它。</summary>
+    private static int CountObserversInjected(IReadOnlyDictionary<int, CtHeader> injected)
+    {
+        var count = 0;
+
+        foreach (var name in new[] { "explorer", "Taskmgr" })
+        {
+            foreach (var process in Process.GetProcessesByName(name))
+            {
+                try
+                {
+                    if (injected.ContainsKey(process.Id)) count++;
+                }
+                finally
+                {
+                    process.Dispose();
+                }
+            }
+        }
+
+        return count;
     }
 
     private static bool IsProcessAlive(int pid)
@@ -531,7 +572,14 @@ internal static class Bridge
     private static JsonObject ReinjectAll()
     {
         var rules = ReadRules();
-        var targets = new HashSet<int>(rules.PidRules);
+
+        // 邮箱：老的版本会把"隐藏"目标也注进去（mask 0x1）；这里把台账里的 pid 一并对齐，
+        // DesiredMaskFor 现在对它们返回 0，于是会被卸掉，不再碰目标进程。
+        var targets = new HashSet<int>();
+        lock (StateGate)
+        {
+            foreach (var pid in Ledger) targets.Add(pid);
+        }
 
         foreach (var process in Process.GetProcesses())
         {
@@ -539,13 +587,13 @@ internal static class Bridge
             {
                 var name = process.ProcessName + ".exe";
 
-                if (rules.NameRules.Contains(name, StringComparer.OrdinalIgnoreCase)
+                if (rules.CaptureMode != 0
                     || rules.CaptureNames.Contains(name, StringComparer.OrdinalIgnoreCase)
                     || rules.NoCaptureNames.Contains(name, StringComparer.OrdinalIgnoreCase)
-                    || rules.TaskbarNames.Contains(name, StringComparer.OrdinalIgnoreCase)
-                    || rules.TaskbarMode)
+                    || rules.TaskbarMode
+                    || rules.TaskbarNames.Contains(name, StringComparer.OrdinalIgnoreCase))
                 {
-                    targets.Add(process.Id);
+                    if (CountWindowsOf(process.Id) > 0) targets.Add(process.Id);
                 }
             }
             catch
@@ -558,16 +606,20 @@ internal static class Bridge
             }
         }
 
-        if (targets.Count == 0) return new JsonObject { ["ok"] = true, ["count"] = 0, ["summary"] = "当前没有可注入的规则" };
+        SyncObservers(forceObjects: rules.HasObjectRules);
+
+        if (targets.Count == 0)
+        {
+            return new JsonObject { ["ok"] = true, ["count"] = 0, ["summary"] = "观察者已就绪，没有需要重新注入的窗口进程" };
+        }
 
         QueueWork(targets, () =>
         {
             var current = ReadRules();
             foreach (var pid in targets) ReconcilePid(pid, current);
-            SyncObservers(forceObjects: current.HasObjectRules);
         });
 
-        return new JsonObject { ["ok"] = true, ["count"] = targets.Count, ["summary"] = $"正在重新注入 {targets.Count} 个进程" };
+        return new JsonObject { ["ok"] = true, ["count"] = targets.Count, ["summary"] = $"观察者已就绪，正在对齐 {targets.Count} 个进程" };
     }
 
     private static JsonObject ReinjectPid(int pid)
@@ -899,10 +951,11 @@ internal static class Bridge
 
         if (desired)
         {
-            // 只装进程隐藏所需的那一组 hook；窗口/采集能力按行上的其它开关单独决定。
-            var mask = Injector.FeatureHideProcess;
-            QueueInjection(pids, mask, "隐藏进程", added, onDone: () => SyncObservers(forceObjects: false));
-            return $"已隐藏 {pids.Count} 个进程（后台注入中）";
+            // 进程隐藏靠"查询者"进程里的 hook 过滤：只需要注入观察者（explorer / 任务管理器），
+            // 不需要碰目标进程本身。之前连目标一起注入，遇到 Edge/Chrome 这种多进程应用会把
+            // 渲染进程也打进去，轻则白付开销，重则标签页崩溃重载——这就是"一注入就像重启"的原因。
+            SyncObservers(forceObjects: false);
+            return $"已隐藏 {pids.Count} 个进程（观察者已就绪）";
         }
 
         QueueWork(pids, () =>
@@ -1057,13 +1110,13 @@ internal static class Bridge
 
         AddLog($"{(desired ? "允许" : "取消")}防截屏 {name}");
 
-        var targets = pids.Count > 0 ? pids : PidsOf(name);
+        var targets = WindowOwners(pids.Count > 0 ? pids : PidsOf(name));
         if (targets.Count > 0)
         {
             QueueWork(targets, () =>
             {
                 var rules = ReadRules();
-                foreach (var pid in targets) ReconcilePid(pid, rules);
+                foreach (var pid in targets) ReconcilePid(pid, rules, force: true);
             });
         }
 
@@ -1083,13 +1136,13 @@ internal static class Bridge
 
             AddLog($"{(desired ? "隐藏" : "恢复")}任务栏 {name}");
 
-            var targets = pids.Count > 0 ? pids : PidsOf(name);
+            var targets = WindowOwners(pids.Count > 0 ? pids : PidsOf(name));
             if (targets.Count > 0)
             {
                 QueueWork(targets, () =>
                 {
                     var rules = ReadRules();
-                    foreach (var pid in targets) ReconcilePid(pid, rules);
+                    foreach (var pid in targets) ReconcilePid(pid, rules, force: true);
                 });
             }
         }
@@ -1119,26 +1172,20 @@ internal static class Bridge
                 return new JsonObject { ["ok"] = true, ["hidden"] = false, ["count"] = 0, ["summary"] = "没有带窗口的进程" };
             }
 
-            // 批量操作不回滚：一个受保护进程不该让整个热键失效；成功的部分保留并如实报告。
-            // 目标只装进程隐藏 hook；窗口过滤由观察者（explorer）承担。
-            var mask = Injector.FeatureHideProcess;
-            var (results, _) = Injector.InjectGroup(targets, Dll64, Dll32, mask, rollbackOnFailure: false);
-
-            var ok = results.Where(r => r.Outcome.Injected).Select(r => r.Pid).ToList();
-            var failed = results.Where(r => !r.Outcome.Injected).ToList();
-
-            foreach (var pid in ok) WritePidEntry(pid);
+            // 只写规则 + 注入观察者：目标进程一个都不碰，受保护进程也能被过滤掉。
+            foreach (var pid in targets) WritePidEntry(pid);
 
             SyncObservers(forceObjects: false);
 
-            AddLog($"热键：全部隐藏（成功 {ok.Count} / 共 {targets.Count}）");
-            foreach (var (pid, outcome) in failed) AddLog($"热键隐藏跳过 PID {pid}：{outcome.Label}");
+            AddLog($"热键：全部隐藏（{targets.Count} 个进程，观察者已就绪）");
 
-            var summary = failed.Count == 0
-                ? $"成功 {ok.Count} 个"
-                : $"成功 {ok.Count} 个，{failed.Count} 个未隐藏（{string.Join("、", failed.Take(3).Select(f => f.Outcome.Label))}）";
-
-            return new JsonObject { ["ok"] = true, ["hidden"] = true, ["count"] = ok.Count, ["summary"] = summary };
+            return new JsonObject
+            {
+                ["ok"] = true,
+                ["hidden"] = true,
+                ["count"] = targets.Count,
+                ["summary"] = $"已隐藏 {targets.Count} 个带窗口的进程"
+            };
         }
         else
         {
@@ -1174,9 +1221,9 @@ internal static class Bridge
                      || rules.TaskbarMode
                      || rules.TaskbarNames.Contains(processName, StringComparer.OrdinalIgnoreCase);
 
-// 对象类 hook 只装在观察者（explorer / 任务管理器）身上；普通目标进程不需要，装上去只会白付开销，
-        // 还会让"取消隐藏"因为 objects 位而无法卸载干净。
-        return MaskFor(hide, window, objects: false);
+        // 目标进程不需要任何"隐藏"类 hook：进程隐藏由观察者（explorer / 任务管理器）过滤，
+        // 目标只可能因为窗口相关规则（采集排除 / 任务栏）才需要被注入。
+        return MaskFor(hide: false, window, objects: false);
     }
 
     /// <summary>一次命令只读一遍规则，避免 per-pid 反复打开注册表子键。</summary>
@@ -1213,7 +1260,7 @@ internal static class Bridge
     }
 
     /// <summary>把单个进程的注入状态对齐到当前规则：不需要任何 hook 就卸掉，需要就补上。</summary>
-    private static void ReconcilePid(int pid, RuleSnapshot rules)
+    private static void ReconcilePid(int pid, RuleSnapshot rules, bool force = false)
     {
         if (pid <= 0 || pid == Environment.ProcessId) return;
 
@@ -1226,7 +1273,7 @@ internal static class Bridge
             return;
         }
 
-        var outcome = Injector.InjectOne(pid, Dll64, Dll32, mask);
+        var outcome = Injector.InjectOne(pid, Dll64, Dll32, mask, force);
         AddLog($"PID {pid} 注入对齐（mask=0x{mask:X}）：{outcome.Label}");
 
         lock (StateGate)
@@ -1573,6 +1620,7 @@ internal static class Bridge
             {
                 ["hiddenRules"] = rules.PidRules.Count + rules.NameRules.Count,
                 ["injected"] = injected.Count,
+                ["observers"] = CountObserversInjected(injected),
                 ["paused"] = config["paused"]!.GetValue<int>()
             },
             ["update"] = _updateInfo ?? new JsonObject { ["checked"] = false, ["hasUpdate"] = false, ["latest"] = BuildInfo.Version },
