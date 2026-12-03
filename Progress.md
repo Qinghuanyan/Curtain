@@ -430,3 +430,36 @@ otepadVisible=0（此前 2 是因配置线程异步加载导致的判据竞态�
 
 - `--inject-pid` 后另起进程 `--state`：`injected=1`，行 `current`。
 - 回归 38/38 PASS。
+
+## Round 25（2026-12-03 23:05–23:45，借鉴 winhider 的六项）
+
+**做了什么**
+
+1. **窗口级规则**：新子键 `window_rules`，值数据 `mode|class|title`（capture / taskbar / both）。
+   载荷在 `MaintainWindowAffinity` 里加载规则，命中某条规则的窗口只按该规则处理；没命中的继续走
+   进程级/全局规则。界面拾取窗口后可直接选「只排除这个窗口 / 只移除这个窗口的任务栏」。
+2. **窗口类只装 `0x4`**：`MaskFor` 的窗口位不再带 `NtUserBuildHwndList` hook（BIT1 只给观察者），
+   采集/任务栏靠 3 秒维护线程生效——目标浏览器里少一组 Detours。
+3. **CLI**：`--list-windows`、`--hide-window=<hwnd>`、`--show-window=<hwnd>`、`--affinity=<pid>`。
+4. **防截屏验证窗**：控制台里开一个自己给自己的窗口调 `SetWindowDisplayAffinity(17)` 的验证窗，
+   录屏里显示黑块即证明系统层面可用。
+5. **自动更新**：设置页「启动时检查更新」（默认关，只提示不替换）+ 「下载更新」——下载便携包并用
+   Release 的 `SHA256SUMS.txt` 校验到 `%TEMP%\curtain-update`。
+6. **安装器 / winget**：`tools/installer/curtain.iss`（Inno Setup 6，注册卸载项、静默安装、卸载前自动完全还原）、
+   `tools/build-installer.ps1`、`tools/publish-winget.ps1` 与清单模板；`Setup.cmd` 也补了自提权与
+   「应用和功能」注册项。
+
+**实测（构建 1915 / 1.9.8）**
+
+- 窗口规则：两个窗口（记事本 + 字符映射表），只对记事本窗口加 capture 规则 → 目标 `affinity=17`、
+  另一个 `0`；移除规则后回到 `0`。
+- 窗口宿主 mask：`0x4`（不再装窗口 hook）。
+- `--list-windows` 实测列出 14 个窗口（hwnd/pid/class/title）；`--affinity=<pid>` 输出每个窗口的 affinity。
+- 回归 **40/40 PASS**。
+
+**过程中修的坑**
+
+- `RuleSnapshot` 里已有一个计算属性 `HasWindowRules`，与新增位置参数同名导致后者被属性遮蔽，
+  `DesiredMaskFor` 永远看不到窗口规则 → 改名为 `HasWindowLevelRules`。
+- C 文件混入 LF/CRLF 后 MSVC 行号错位、报“文件范围内出现 {”；统一换行后正常。
+- 测试库里遗留的 `window_rules` 会干扰 T8/T12，测试开始前先清空、结束用配置快照恢复。

@@ -7,6 +7,9 @@ $consoleOut = Join-Path $root 'CurtainConsole\bin\Release\net8.0-windows'
 $coreX64 = Join-Path $root '$Build\ctcore-x64.dll'
 $coreX86 = Join-Path $root '$Build\ctcore-x86.dll'
 
+$headerText = Get-Content (Join-Path $root 'ctapi\ctbuild.h') -Raw
+$version = [regex]::Match($headerText, '#define\s+CT_VERSION_STRING\s+"([^"]+)"').Groups[1].Value
+
 foreach ($p in @($consoleOut, $coreX64, $coreX86)) {
     if (-not (Test-Path $p)) { throw "缺少构建产物：$p（先跑 tools/build.ps1 与 tools/build-core.bat）" }
 }
@@ -98,16 +101,35 @@ Copy-Item (Join-Path $portable '*') $setupDir -Recurse -Force
 $setup = @'
 @echo off
 setlocal
+rem 需要管理员：要写 Program Files 与卸载注册项。
+net session >nul 2>&1
+if %errorlevel% neq 0 (
+  powershell -NoProfile -Command "Start-Process -FilePath '%~f0' -Verb RunAs"
+  exit /b
+)
+
 set "SRC=%~dp0"
 set "DST=%ProgramFiles%\Curtain"
 echo Installing to %DST%
 if not exist "%DST%" mkdir "%DST%"
 xcopy /E /I /Y /Q "%SRC%*" "%DST%" >nul
+
 powershell -NoProfile -Command "$s=(New-Object -ComObject WScript.Shell); $l=$s.CreateShortcut([Environment]::GetFolderPath('Desktop')+'\Curtain.lnk'); $l.TargetPath='%DST%\CurtainConsole.exe'; $l.WorkingDirectory='%DST%'; $l.Save()"
-echo Done. Shortcut created on Desktop.
+
+rem 注册到"应用和功能"，卸载入口统一指向 Uninstall.cmd。
+reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Curtain" /v DisplayName /t REG_SZ /d "Curtain" /f >nul
+reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Curtain" /v DisplayVersion /t REG_SZ /d "%VERSION%" /f >nul
+reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Curtain" /v Publisher /t REG_SZ /d "Qinghuanyan" /f >nul
+reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Curtain" /v InstallLocation /t REG_SZ /d "%DST%" /f >nul
+reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Curtain" /v DisplayIcon /t REG_SZ /d "%DST%\CurtainConsole.exe" /f >nul
+reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Curtain" /v UninstallString /t REG_SZ /d "\"%DST%\Uninstall.cmd\"" /f >nul
+reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Curtain" /v NoModify /t REG_DWORD /d 1 /f >nul
+reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Curtain" /v NoRepair /t REG_DWORD /d 1 /f >nul
+
+echo Done. Installed to %DST%，并已注册到"应用和功能"。
 pause
 '@
-Set-Content -Path (Join-Path $setupDir 'Setup.cmd') -Value $setup -Encoding Default
+Set-Content -Path (Join-Path $setupDir 'Setup.cmd') -Value ($setup -replace '%VERSION%', $version) -Encoding Default
 
 $uninstall = @'
 @echo off
@@ -127,6 +149,7 @@ rem 2) 先完全还原：清规则、卸注入，并把任务栏样式与采集�
 if exist "%~dp0CurtainConsole.exe" "%~dp0CurtainConsole.exe" --full-restore >nul 2>&1
 
 rem 3) 删除配置键、场景、日志、快捷方式、安装目录。
+reg delete "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Curtain" /f >nul 2>&1
 reg delete "HKLM\SOFTWARE\$7cconfig" /f >nul 2>&1
 rd /s /q "%APPDATA%\Curtain" >nul 2>&1
 rd /s /q "%TEMP%\curtain" >nul 2>&1

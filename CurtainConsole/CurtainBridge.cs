@@ -28,7 +28,8 @@ internal static class Bridge
         ("tcp_local", "TCP 本地端口"),
         ("tcp_remote", "TCP 远端端口"),
         ("udp", "UDP 端口"),
-        ("startup", "启动项")
+        ("startup", "启动项"),
+        ("window_rules", "窗口规则")
     };
 
     private static readonly string[] ObjectGroups =
@@ -108,6 +109,9 @@ internal static class Bridge
 
     /// <summary>托盘提示用的摘要（BuildState 顺带更新，避免再枚举一次进程）。</summary>
     public static string SnapshotHint { get; private set; } = "";
+
+    /// <summary>主窗口订阅：打开"验证防截屏"窗口。</summary>
+    public static Action? VerifyWindowRequested;
 
     private static JsonObject? _updateInfo;
     private static DateTime _updateAt = DateTime.MinValue;
@@ -207,6 +211,30 @@ internal static class Bridge
 
             case "checkUpdate":
                 return CheckUpdate();
+
+            case "listWindows":
+                return ListWindows();
+
+            case "addWindowRule":
+                return AddWindowRule(args);
+
+            case "removeWindowRuleForHwnd":
+                return RemoveWindowRuleForHwnd(args);
+
+            case "windowAffinity":
+                return WindowAffinityInfo(args);
+
+            case "openVerifyWindow":
+                VerifyWindowRequested?.Invoke();
+                return new JsonObject { ["ok"] = true, ["summary"] = "已打开验证窗" };
+
+            case "setAutoUpdate":
+                WriteDword("autoupdate", (args["enabled"]?.GetValue<bool>() ?? false) ? 1 : 0);
+                InvalidateCaches();
+                return Ok();
+
+            case "downloadUpdate":
+                return DownloadUpdate();
 
             case "openUrl":
                 OpenUrl(args["url"]?.GetValue<string>() ?? "");
@@ -514,8 +542,10 @@ internal static class Bridge
         return new JsonObject
         {
             ["ok"] = true,
+            ["hwnd"] = root.ToInt64(),
             ["pid"] = processId,
             ["name"] = name,
+            ["class"] = ClassOf(root),
             ["title"] = title.ToString()
         };
     }
@@ -687,6 +717,178 @@ internal static class Bridge
         catch (Exception ex)
         {
             Logger.Write($"打开链接失败：{ex.Message}");
+        }
+    }
+
+    // ------------------------------------------------------------------ 窗口级规则
+
+    private static JsonObject ListWindows()
+    {
+        var windows = new JsonArray();
+
+        EnumWindows((hwnd, _) =>
+        {
+            if (!IsWindowVisible(hwnd)) return true;
+
+            GetWindowThreadProcessId(hwnd, out var processId);
+            if (processId == 0) return true;
+
+            windows.Add(new JsonObject
+            {
+                ["hwnd"] = hwnd.ToInt64(),
+                ["pid"] = processId,
+                ["name"] = ProcessNameOf((int)processId),
+                ["class"] = ClassOf(hwnd),
+                ["title"] = TitleOf(hwnd)
+            });
+
+            return true;
+        }, IntPtr.Zero);
+
+        return new JsonObject { ["ok"] = true, ["windows"] = windows };
+    }
+
+    private static JsonObject AddWindowRule(JsonObject args)
+    {
+        var hwnd = (IntPtr)(args["hwnd"]?.GetValue<long>() ?? 0);
+        var mode = args["mode"]?.GetValue<string>() ?? "capture";
+
+        if (hwnd == IntPtr.Zero) return new JsonObject { ["ok"] = false, ["error"] = "缺少窗口句柄" };
+
+        var className = ClassOf(hwnd);
+        if (className.Length == 0) return new JsonObject { ["ok"] = false, ["error"] = "取不到窗口类名" };
+
+        var title = TitleOf(hwnd);
+        var spec = $"{mode}|{className}|{title}";
+
+        WriteEntry("window_rules", spec);
+        AddLog($"窗口规则：{mode} {className}「{title}」");
+
+        GetWindowThreadProcessId(hwnd, out var processId);
+        if (processId != 0)
+        {
+            var pid = (int)processId;
+            QueueWork(new[] { pid }, () =>
+            {
+                var rules = ReadRules();
+                ReconcilePid(pid, rules, force: true);
+            });
+        }
+
+        return new JsonObject { ["ok"] = true, ["summary"] = $"已对「{title}」应用 {mode} 规则" };
+    }
+
+    private static JsonObject RemoveWindowRuleForHwnd(JsonObject args)
+    {
+        var hwnd = (IntPtr)(args["hwnd"]?.GetValue<long>() ?? 0);
+        if (hwnd == IntPtr.Zero) return new JsonObject { ["ok"] = false, ["error"] = "缺少窗口句柄" };
+
+        var className = ClassOf(hwnd);
+        var title = TitleOf(hwnd);
+        var removed = 0;
+
+        foreach (var spec in ReadGroup("window_rules"))
+        {
+            var parts = spec.Split('|', 3);
+            if (parts.Length < 3) continue;
+            if (!string.Equals(parts[1], className, StringComparison.OrdinalIgnoreCase)) continue;
+            if (parts[2].Length > 0 && !title.Contains(parts[2], StringComparison.OrdinalIgnoreCase)) continue;
+
+            DeleteEntry("window_rules", spec);
+            removed++;
+        }
+
+        if (removed > 0)
+        {
+            AddLog($"已移除 {removed} 条匹配「{title}」的窗口规则");
+
+            GetWindowThreadProcessId(hwnd, out var processId);
+            if (processId != 0)
+            {
+                var pid = (int)processId;
+                QueueWork(new[] { pid }, () =>
+                {
+                    var rules = ReadRules();
+                    ReconcilePid(pid, rules, force: true);
+                });
+            }
+        }
+
+        return new JsonObject { ["ok"] = true, ["removed"] = removed, ["summary"] = removed > 0 ? $"已移除 {removed} 条窗口规则" : "没有匹配的窗口规则" };
+    }
+
+    private static JsonObject WindowAffinityInfo(JsonObject args)
+    {
+        var pid = args["pid"]?.GetValue<int>() ?? 0;
+        var windows = new JsonArray();
+
+        EnumWindows((hwnd, _) =>
+        {
+            if (!IsWindowVisible(hwnd)) return true;
+
+            GetWindowThreadProcessId(hwnd, out var processId);
+            if (processId != (uint)pid) return true;
+
+            windows.Add(new JsonObject
+            {
+                ["hwnd"] = hwnd.ToInt64(),
+                ["class"] = ClassOf(hwnd),
+                ["title"] = TitleOf(hwnd),
+                ["affinity"] = GetWindowDisplayAffinity(hwnd, out var affinity) ? (int)affinity : -1
+            });
+
+            return true;
+        }, IntPtr.Zero);
+
+        return new JsonObject { ["ok"] = true, ["windows"] = windows };
+    }
+
+    /// <summary>下载最新便携版到临时目录，并用 Release 里的 SHA256SUMS.txt 校验。</summary>
+    private static JsonObject DownloadUpdate()
+    {
+        try
+        {
+            using var client = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("CurtainConsole");
+
+            const string sumsUrl = "https://github.com/Qinghuanyan/Curtain/releases/latest/download/SHA256SUMS.txt";
+            const string zipUrl = "https://github.com/Qinghuanyan/Curtain/releases/latest/download/Curtain-Portable.zip";
+
+            var sums = client.GetStringAsync(sumsUrl).GetAwaiter().GetResult();
+            var expected = sums.Split('\n')
+                .Select(line => line.Trim())
+                .FirstOrDefault(line => line.EndsWith("Curtain-Portable.zip", StringComparison.OrdinalIgnoreCase))?
+                .Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                .FirstOrDefault();
+
+            if (string.IsNullOrWhiteSpace(expected)) return new JsonObject { ["ok"] = false, ["error"] = "Release 里没有 SHA256SUMS.txt 条目" };
+
+            var folder = Path.Combine(Path.GetTempPath(), "curtain-update");
+            Directory.CreateDirectory(folder);
+            var target = Path.Combine(folder, "Curtain-Portable.zip");
+
+            var bytes = client.GetByteArrayAsync(zipUrl).GetAwaiter().GetResult();
+            File.WriteAllBytes(target, bytes);
+
+            using var sha = System.Security.Cryptography.SHA256.Create();
+            var actual = Convert.ToHexString(sha.ComputeHash(bytes));
+
+            var ok = string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase);
+            AddLog(ok ? $"更新包已下载并校验通过：{target}" : $"更新包校验失败（期望 {expected}，实得 {actual}）");
+
+            return new JsonObject
+            {
+                ["ok"] = ok,
+                ["path"] = target,
+                ["folder"] = folder,
+                ["expected"] = expected,
+                ["actual"] = actual,
+                ["summary"] = ok ? $"已下载并校验：{target}" : "校验失败，已保留文件供核对"
+            };
+        }
+        catch (Exception ex)
+        {
+            return new JsonObject { ["ok"] = false, ["error"] = ex.Message };
         }
     }
 
@@ -1203,7 +1405,8 @@ internal static class Bridge
     {
         var mask = 0;
         if (hide) mask |= Injector.FeatureHideProcess;
-        if (window) mask |= Injector.FeatureHideWindow | Injector.FeatureHideCapture;
+        // 窗口类需求（采集排除 / 任务栏）只需要维护线程（BIT2）；窗口列表 hook（BIT1）只给观察者。
+        if (window) mask |= Injector.FeatureHideCapture;
         if (objects) mask |= Injector.FeatureHideObjects;
         return mask;
     }
@@ -1219,7 +1422,8 @@ internal static class Bridge
                      || rules.CaptureNames.Contains(processName, StringComparer.OrdinalIgnoreCase)
                      || rules.NoCaptureNames.Contains(processName, StringComparer.OrdinalIgnoreCase)
                      || rules.TaskbarMode
-                     || rules.TaskbarNames.Contains(processName, StringComparer.OrdinalIgnoreCase);
+                     || rules.TaskbarNames.Contains(processName, StringComparer.OrdinalIgnoreCase)
+                     || rules.HasWindowLevelRules;
 
         // 目标进程不需要任何"隐藏"类 hook：进程隐藏由观察者（explorer / 任务管理器）过滤，
         // 目标只可能因为窗口相关规则（采集排除 / 任务栏）才需要被注入。
@@ -1235,7 +1439,8 @@ internal static class Bridge
         List<string> TaskbarNames,
         int CaptureMode,
         bool TaskbarMode,
-        bool HasObjectRules)
+        bool HasObjectRules,
+        bool HasWindowLevelRules)
     {
         public bool HasHideRules => PidRules.Count > 0 || NameRules.Count > 0;
 
@@ -1256,7 +1461,8 @@ internal static class Bridge
             ReadGroup("taskbar"),
             captureMode,
             taskbarMode,
-            ObjectGroups.Any(kind => ReadGroup(kind).Count > 0));
+            ObjectGroups.Any(kind => ReadGroup(kind).Count > 0),
+            ReadGroup("window_rules").Count > 0);
     }
 
     /// <summary>把单个进程的注入状态对齐到当前规则：不需要任何 hook 就卸掉，需要就补上。</summary>
@@ -1426,6 +1632,7 @@ internal static class Bridge
             ["hidetaskbar"] = ReadDword("hidetaskbar", 0),
             ["hotkey"] = ReadDword("hotkey", 1),
             ["closetotray"] = ReadDword("closetotray", 1),
+            ["autoupdate"] = ReadDword("autoupdate", 0),
             ["paused"] = ReadDword("pause", 0)
         };
 
@@ -1702,6 +1909,22 @@ internal static class Bridge
         return rows;
     }
 
+    private static string ClassOf(IntPtr hwnd)
+    {
+        var builder = new StringBuilder(256);
+        return GetClassNameW(hwnd, builder, builder.Capacity) > 0 ? builder.ToString() : string.Empty;
+    }
+
+    private static string TitleOf(IntPtr hwnd)
+    {
+        var length = GetWindowTextLengthW(hwnd);
+        if (length <= 0) return string.Empty;
+
+        var builder = new StringBuilder(length + 1);
+        GetWindowTextW(hwnd, builder, builder.Capacity);
+        return builder.ToString();
+    }
+
     private static int QueryOwnAffinity()
     {
         if (WindowHandle == IntPtr.Zero) return -1;
@@ -1726,6 +1949,9 @@ internal static class Bridge
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetWindowTextLengthW(IntPtr hwnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassNameW(IntPtr hwnd, StringBuilder name, int count);
 
     // 窗口拾取器：光标位置 → 该点窗口 → 顶层窗口。
     private const uint GaRoot = 2;

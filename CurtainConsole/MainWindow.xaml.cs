@@ -180,6 +180,7 @@ public partial class MainWindow : Window
 
         // 后台注入完成时推一条事件给界面：命令本身立即返回，结果通过这条事件补上。
         Bridge.StateChanged += OnBridgeStateChanged;
+        Bridge.VerifyWindowRequested = () => Dispatcher.BeginInvoke(new Action(OpenVerifyWindow));
 
         Web.CoreWebView2.Navigate("https://app.curtain/index.html");
     }
@@ -232,6 +233,44 @@ public partial class MainWindow : Window
         _source?.RemoveHook(WndProc);
         _source = null;
         Bridge.HotkeySettingsChanged = null;
+        Bridge.VerifyWindowRequested = null;
+    }
+
+    /// <summary>
+    /// 验证窗：自己给自己的窗口调 SetWindowDisplayAffinity(17)（同进程允许），
+    /// 用户拿录屏软件照一下就能确认"系统层面排除采集"是否真的生效。
+    /// </summary>
+    private void OpenVerifyWindow()
+    {
+        try
+        {
+            var window = new Window
+            {
+                Title = "Curtain 防截屏验证窗",
+                Width = 560,
+                Height = 280,
+                WindowStartupLocation = WindowStartupLocation.CenterScreen,
+                Content = new System.Windows.Controls.TextBlock
+                {
+                    Text = "这个窗口已调用 SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)。\n\n" +
+                           "用你的录屏/共享软件看这个窗口：\n" +
+                           "· 显示为黑色/空白 = 系统层面的采集排除可用；\n" +
+                           "· 仍能看到这段文字 = 你的采集方式不支持该标记（例如某些采集卡、手机拍屏）。",
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(24),
+                    FontSize = 14
+                }
+            };
+
+            window.Show();
+
+            var handle = new WindowInteropHelper(window).Handle;
+            SetWindowDisplayAffinity(handle, 17);
+        }
+        catch (Exception ex)
+        {
+            Logger.Write($"验证窗打开失败：{ex.Message}");
+        }
     }
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -302,4 +341,7 @@ public partial class MainWindow : Window
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool UnregisterHotKey(IntPtr hwnd, int id);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetWindowDisplayAffinity(IntPtr hwnd, uint affinity);
 }

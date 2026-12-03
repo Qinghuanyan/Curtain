@@ -48,6 +48,70 @@ public partial class App : System.Windows.Application
             return;
         }
 
+        if (args.Contains("--list-windows"))
+        {
+            var reply = Bridge.Handle("{\"id\":1,\"cmd\":\"listWindows\"}");
+            var node = System.Text.Json.Nodes.JsonNode.Parse(reply)?["result"]?["windows"] as System.Text.Json.Nodes.JsonArray;
+            var lines = new List<string>();
+
+            if (node is not null)
+            {
+                foreach (var item in node)
+                {
+                    var hwnd = item?["hwnd"]?.GetValue<long>() ?? 0;
+                    var pid = item?["pid"]?.GetValue<int>() ?? 0;
+                    var cls = item?["class"]?.GetValue<string>() ?? "";
+                    var title = item?["title"]?.GetValue<string>() ?? "";
+                    var name = item?["name"]?.GetValue<string>() ?? "";
+                    lines.Add($"0x{hwnd:X} pid={pid} {name} [{cls}] {title}");
+                }
+            }
+
+            Finish($"windows={lines.Count}" + Environment.NewLine + string.Join(Environment.NewLine, lines));
+            return;
+        }
+
+        foreach (var (prefix, hide) in new[] { ("--hide-window=", true), ("--show-window=", false) })
+        {
+            var windowArg = raw.FirstOrDefault(a => a.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+            if (windowArg is null) continue;
+
+            var text = windowArg.Substring(prefix.Length).Trim();
+            var handle = text.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+                ? long.Parse(text[2..], System.Globalization.NumberStyles.HexNumber)
+                : long.Parse(text);
+
+            var command = hide ? "addWindowRule" : "removeWindowRuleForHwnd";
+            var payload = hide
+                ? $"{{\"id\":1,\"cmd\":\"{command}\",\"args\":{{\"hwnd\":{handle},\"mode\":\"capture\"}}}}"
+                : $"{{\"id\":1,\"cmd\":\"{command}\",\"args\":{{\"hwnd\":{handle}}}}}";
+
+            var reply = Bridge.Handle(payload);
+            var summary = System.Text.Json.Nodes.JsonNode.Parse(reply)?["result"]?["summary"]?.GetValue<string>();
+            Finish(summary ?? reply);
+            return;
+        }
+
+        var affinityArg = raw.FirstOrDefault(a => a.StartsWith("--affinity=", StringComparison.OrdinalIgnoreCase));
+        if (affinityArg is not null)
+        {
+            var pid = int.Parse(affinityArg.Substring("--affinity=".Length));
+            var reply = Bridge.Handle($"{{\"id\":1,\"cmd\":\"windowAffinity\",\"args\":{{\"pid\":{pid}}}}}");
+            var windows = System.Text.Json.Nodes.JsonNode.Parse(reply)?["result"]?["windows"] as System.Text.Json.Nodes.JsonArray;
+            var lines = new List<string>();
+
+            if (windows is not null)
+            {
+                foreach (var item in windows)
+                {
+                    lines.Add($"0x{item?["hwnd"]?.GetValue<long>() ?? 0:X} affinity={item?["affinity"]?.GetValue<int>() ?? -1} [{item?["class"]}] {item?["title"]}");
+                }
+            }
+
+            Finish($"pid={pid} windows={lines.Count}" + Environment.NewLine + string.Join(Environment.NewLine, lines));
+            return;
+        }
+
         if (args.Contains("--full-restore"))
         {
             // 完全还原：清规则 + 卸载荷（载荷卸载前会把自己的窗口改动还原）。

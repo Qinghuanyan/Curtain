@@ -62,6 +62,8 @@ Windows 用户态（ring 3）的窗口与对象呈现管理工具。它做三件
   隐藏由 explorer / 任务管理器里的 hook 过滤，目标进程里没有 DLL 是正常的。
 - 失效的 `pid` 规则每 30 秒自动清理一次；对象页每条规则都能直接删除。
 - 键盘：↑↓ 选行、空格切换隐藏、Enter 展开、Esc 清筛选；行内失败可直接「重试」。
+- 「拾取窗口」选定后可以只对**这一个窗口**生效（排除采集 / 移除任务栏），不影响同进程的其它窗口。
+- 命令行：`--list-windows`、`--hide-window=<hwnd>`、`--show-window=<hwnd>`、`--affinity=<pid>`。
 - 设置页「检查更新」比 GitHub 最新 Release；托盘悬停显示「已暂停 / 规则数 / 已注入数」。
 - 命令行：`--elevate` 显式提权后再执行（对高权限目标注入时用）；`--full-restore` 完全还原。
 - 「暂停」：规则保留、只是不生效，适合临时切换；恢复后 3 秒内自动回到原状态。
@@ -93,7 +95,7 @@ pwsh -NoProfile -File tools\package.ps1     # -> release/*.zip + SHA256SUMS.txt
 ## 验证
 
 ```powershell
-pwsh -NoProfile -File tests\run-tests.ps1      # 38 项回归（-SkipUi 跳过截图）
+pwsh -NoProfile -File tests\run-tests.ps1      # 40 项回归（-SkipUi 跳过截图）
 pwsh -NoProfile -File tools\rename-gate.ps1    # 期望 GATE: PASS（源码 + 二进制）
 pwsh -NoProfile -File tools\ui-shots.ps1       # 1440 / 1024 / 390 三档截图
 ```

@@ -239,6 +239,17 @@
         <span class="tag" id="count">—</span>
       </div>
 
+      <div class="card" id="pick-actions" hidden>
+        <div class="card-b" style="display:flex; gap:12px; align-items:center; flex-wrap:wrap">
+          <span class="dim" id="pick-text">—</span>
+          <div class="stack" style="margin-left:auto">
+            <button class="btn primary" data-pick-mode="capture">只排除这个窗口</button>
+            <button class="btn" data-pick-mode="taskbar">只移除这个窗口的任务栏</button>
+            <button class="btn ghost" data-pick-cancel>取消</button>
+          </div>
+        </div>
+      </div>
+
       <div class="card" id="stale-banner" hidden>
         <div class="card-b" style="display:flex; gap:12px; align-items:center; flex-wrap:wrap">
           <span class="tag warn">规则存在但未生效</span>
@@ -440,11 +451,20 @@
           <h2>更新</h2>
           <div class="stack">
             <button class="btn" data-cmd="check-update">检查更新</button>
+            <button class="btn" data-cmd="download-update">下载更新</button>
             <button class="btn ghost" data-cmd="open-release">打开发布页</button>
           </div>
         </div>
         <div class="card-b" style="padding-bottom:6px">
           <div class="dim" id="update-state">尚未检查</div>
+          <label class="sw" style="justify-content:flex-start; gap:12px; width:auto; margin-top:12px">
+            <input type="checkbox" id="autoupdate-toggle" />
+            <span class="track"></span>
+            <span class="st" style="min-width:0; text-align:left">启动时检查更新（只提示，不自动替换）</span>
+          </label>
+          <div class="stack" style="margin-top:12px">
+            <button class="btn" data-cmd="open-verify">打开防截屏验证窗</button>
+          </div>
         </div>
       </div>
 
@@ -513,6 +533,8 @@
     hotkey: true,
     busy: false,
     selKey: "",           // 键盘导航当前选中的应用
+    pick: null,           // 拾取到的窗口（hwnd/title/pid）
+    autoChecked: false,   // 启动检查更新只跑一次
     pending: new Set(),   // 后台注入中的 pid（本地乐观 + 服务端回执合并）
     overrides: new Map(), // key -> 本地乐观的隐藏状态，避免"点完又弹回去"
     loadTimer: 0
@@ -570,6 +592,22 @@
     if (delObject) {
       return command("delRule", { kind: delObject.dataset.delObject, value: delObject.dataset.delValue })
         .then((r) => toast((r && r.summary) || "已删除", "ok"));
+    }
+
+    const pickMode = e.target.closest("[data-pick-mode]");
+    if (pickMode && state.pick) {
+      return call("addWindowRule", { hwnd: state.pick.hwnd, mode: pickMode.dataset.pickMode }).then((r) => {
+        toast((r && (r.summary || r.error)) || "已应用窗口规则", r && r.ok ? "ok" : "bad");
+        state.pick = null;
+        $("#pick-actions").hidden = true;
+        load();
+      });
+    }
+
+    if (e.target.closest("[data-pick-cancel]")) {
+      state.pick = null;
+      $("#pick-actions").hidden = true;
+      return;
     }
 
     const retry = e.target.closest("[data-retry-pids]");
@@ -636,6 +674,12 @@
       toast(hotkey.checked ? "已启用 Ctrl+Alt+H" : "已停用 Ctrl+Alt+H");
     }
 
+    const auto = e.target.closest("#autoupdate-toggle");
+    if (auto) {
+      await call("setAutoUpdate", { enabled: auto.checked });
+      toast(auto.checked ? "启动时会检查更新" : "已关闭启动检查更新");
+    }
+
     const tray = e.target.closest("#tray-toggle");
     if (tray) {
       await call("setCloseToTray", { enabled: tray.checked });
@@ -656,6 +700,10 @@
     state.expanded.add(app.key);
     state.q = ""; state.onlyHidden = false; state.onlyWin = false;
     $("#q").value = ""; syncChips(); renderProcesses();
+
+    state.pick = { hwnd: result.hwnd, title: result.title, pid };
+    $("#pick-text").textContent = `已选中窗口：${result.title || "(无标题)"}（PID ${pid}）`;
+    $("#pick-actions").hidden = false;
 
     const row = $(`[data-hide-group="${CSS.escape(app.key)}"]`)?.closest(".row");
     if (row) {
@@ -795,6 +843,16 @@
         load();
       });
     }
+    if (name === "download-update") {
+      toast("开始下载并校验…", "warn");
+      return call("downloadUpdate").then((r) => {
+        toast((r && (r.summary || r.error)) || "下载失败", r && r.ok ? "ok" : "bad");
+        load();
+      });
+    }
+    if (name === "open-verify") {
+      return call("openVerifyWindow").then(() => toast("已打开验证窗：用录屏软件看它是否显示为黑块", "ok"));
+    }
     if (name === "open-release") {
       return call("openUrl", { url: "https://github.com/Qinghuanyan/Curtain/releases/latest" });
     }
@@ -866,10 +924,16 @@
     const summary = d.ruleSummary || { hiddenRules: 0, injected: 0, observers: 0 };
     const banner = $("#stale-banner");
     if (banner) {
-      const stale = (summary.hiddenRules || 0) > 0 && (summary.observers || 0) === 0;
+      const hideStale = (summary.hiddenRules || 0) > 0 && (summary.observers || 0) === 0;
+      const windowStale = d.apps.some((a) => (a.capture || a.taskbar) && a.injectedCurrent === 0);
+      const stale = hideStale || windowStale;
       banner.hidden = !stale;
       const text = $("#stale-text");
-      if (text && stale) text.textContent = `当前有 ${summary.hiddenRules} 条隐藏规则，但观察者（explorer / 任务管理器）还没注入，所以看不到隐藏效果。`;
+      if (text && stale) {
+        text.textContent = hideStale
+          ? `有 ${summary.hiddenRules} 条隐藏规则，但观察者（explorer / 任务管理器）还没注入，隐藏暂时看不到效果。`
+          : "有窗口规则（防截屏 / 任务栏）的目标进程还没注入，规则暂未生效。";
+      }
     }
 
     const paused = !!(d.config && d.config.paused);
@@ -973,8 +1037,6 @@
     const partial = a.hiddenCount > 0 && a.hiddenCount < a.count;
     const pending = a.pids.some((p) => state.pending.has(Number(p)));
     const observers = ((state.data && state.data.ruleSummary) || {}).observers || 0;
-    const hideEffective = observers > 0;
-    const injectEffective = a.injectedCurrent > 0;
     const failure = (a.instances.map((i) => i.lastResult).filter(Boolean))[0];
     // 只有窗口类规则（采集/任务栏）才需要"注入目标进程"；纯隐藏靠观察者过滤，
     // 目标没 DLL 是正常的，不能再显示"未注入"（那会让人以为隐藏没生效）。
@@ -982,9 +1044,8 @@
     const retry = (!pending && needsTarget && a.injectedCurrent === 0)
       ? `<button class="btn ghost" data-retry-pids="${a.pids.join(',')}" title="按当前规则重试注入">重试</button>`
       : "";
-    const observerTag = observers > 0
-      ? `<span class="tag on" title="隐藏由 explorer / 任务管理器里的 hook 过滤">观察者已注入</span>`
-      : `<span class="tag bad" title="观察者未注入，隐藏看不到效果">观察者未就绪</span>`;
+    // 行上保持干净：观察者是否就绪只在顶部横幅提示，不逐行重复。
+
     const injectTag = pending
       ? `<span class="tag warn">处理中</span>`
       : a.injectedStale > 0
@@ -993,9 +1054,9 @@
           ? `<span class="tag on">已注入</span>`
           : a.injectedCurrent > 0
             ? `<span class="tag">已注入 ${a.injectedCurrent}/${a.count}</span>`
-            : failure
-              ? `<span class="tag bad">${esc(failure)}</span>${retry}`
-              : needsTarget ? `<span class="tag off">未注入</span>` : observerTag;
+            : needsTarget
+              ? (failure ? `<span class="tag bad">${esc(failure)}</span>${retry}` : `<span class="tag off">未注入</span>`)
+              : "";
 
     const instanceRows = expanded ? `
       <div class="instances">
@@ -1034,21 +1095,21 @@
           <label class="sw" title="${a.count > 1 ? "切换整组（" + a.count + " 个进程）" : "隐藏这个进程"}">
             <span class="lbl">隐藏进程</span>
             <input type="checkbox" data-hide-group="${esc(a.key)}" ${a.hidden ? "checked" : ""} aria-label="隐藏 ${esc(a.display)}" />
-            <span class="track"></span><span class="st">${pending ? "处理中…" : a.hidden ? (hideEffective ? "已隐藏" : "已隐藏·未生效") : partial ? `部分 ${a.hiddenCount}/${a.count}` : "可见"}</span>
+            <span class="track"></span><span class="st">${pending ? "处理中…" : a.hidden ? "已隐藏" : partial ? `部分 ${a.hiddenCount}/${a.count}` : "可见"}</span>
           </label>
         </div>
         <div class="cell swcell">
           <label class="sw" title="从任务栏与 Alt-Tab 中移除（窗口仍可用）">
             <span class="lbl">任务栏</span>
             <input type="checkbox" data-taskbar-group="${esc(a.key)}" ${a.taskbar ? "checked" : ""} aria-label="隐藏任务栏 ${esc(a.display)}" />
-            <span class="track"></span><span class="st">${a.taskbar ? (injectEffective ? "已隐藏" : "已隐藏·未注入") : "在任务栏"}</span>
+            <span class="track"></span><span class="st">${a.taskbar ? "已隐藏" : "在任务栏"}</span>
           </label>
         </div>
         <div class="cell swcell">
           <label class="sw" title="${a.count === 1 && a.instances[0].captureOverride ? "逐进程覆盖" : "跟随全局模式"}">
             <span class="lbl">防截屏</span>
             <input type="checkbox" data-capture-group="${esc(a.key)}" ${a.capture ? "checked" : ""} aria-label="窗口防截屏 ${esc(a.display)}" />
-            <span class="track"></span><span class="st">${a.capture ? (injectEffective ? "已排除" : "已排除·未注入") : "可采集"}</span>
+            <span class="track"></span><span class="st">${a.capture ? "已排除" : "可采集"}</span>
           </label>
         </div>
       </div>
@@ -1088,6 +1149,12 @@
     $("#log-path").textContent = d.paths.log;
     $("#hotkey-toggle").checked = !!d.config.hotkey;
     $("#tray-toggle").checked = d.config.closetotray !== 0;
+    $("#autoupdate-toggle").checked = !!d.config.autoupdate;
+
+    if (d.config.autoupdate && state.data.update && !state.data.update.checked && !state.autoChecked) {
+      state.autoChecked = true;
+      call("checkUpdate").then(() => load());
+    }
     state.hotkey = !!d.config.hotkey;
 
     const update = d.update || null;

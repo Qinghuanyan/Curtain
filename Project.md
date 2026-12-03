@@ -46,7 +46,7 @@ Windows 用户态（ring 3）的窗口与对象呈现管理工具：把指定进
 | `0x8` | 文件/注册表/服务/网络/用户 | `NtQueryDirectoryFile(Ex)`、`NtQueryKey`、`NtEnumerateKey/ValueKey`、`EnumServicesStatus*`、`NtDeviceIoControlFile`、`samlib`、`amsi` |
 
 **掩码分配（性能关键）**：进程隐藏**只注入观察者**（explorer / 任务管理器，`0x1|0x2`），目标进程一个都不碰——
-查询结果由查询者进程的 hook 过滤。窗口相关（采集排除 / 任务栏）只注入**窗口宿主**进程（`0x2|0x4`），
+查询结果由查询者进程的 hook 过滤。窗口相关（采集排除 / 任务栏）只注入**窗口宿主**进程（**`0x4` 维护位**，不带窗口 hook），
 不碰 Chromium 的 renderer/GPU 子进程；`0x4` 只在有 capture / taskbar 规则时安装。
 `hidecapture` 默认 **0（关）**，不再默认给每个被隐藏应用挂窗口 hook。
 `CT_LOAD_PARAMS` 的 `Magic` 不匹配（旧调用方直接传 DLL 缓冲）时反射加载器直接返回 FALSE，不误读。
@@ -107,6 +107,13 @@ WPF + WebView2 承载单文件 HTML（`wwwroot/index.html`），`postMessage` �
 窗口关掉默认缩到托盘（`closetotray=0` 改成关掉即退出）；托盘右键有全部隐藏 / 全部恢复 / 紧急复原 / 退出。
 进程页的「拾取窗口」会把控制台藏 2.5 秒，取光标下窗口并定位到对应行。
 
+### 窗口级规则（只处理指定窗口）
+
+`window_rules` 子键里每条值数据是 `mode|class|title`（mode = `capture` / `taskbar` / `both`）：
+命中规则的窗口只按该规则处理，没命中的窗口继续走进程级/全局规则。界面上的「拾取窗口」会给出
+「只排除这个窗口 / 只移除这个窗口的任务栏」两个按钮；命令行对应 `--hide-window=<hwnd>` / `--show-window=<hwnd>`。
+一条都没有时行为与以前一致（按进程全部窗口处理）。
+
 ### 暂停与场景
 
 「暂停」只翻配置键里的 `pause` 一个 DWORD：载荷的配置线程每 3 秒重读一次，暂停时拿到的是一份空规则，
@@ -164,7 +171,9 @@ DWORD：`hidecapture`（0 关，默认 / 1 随隐藏进程 / 2 全部）、`hide
 | 隐藏不再注入目标 | ✅ | 行级隐藏后目标 `header=none`，`--probe` 仍看不到它（观察者生效） |
 | 桌面窗口 >512 | ✅ | `EnumerateOwnWindows` 缓冲不足时自动扩容重试（原先直接放弃，导致采集/任务栏静默失效） |
 | 注入状态来自真实扫描 | ✅ | 全新控制台进程 `--state` 能读到已存在的 header（`injected=1`，行 `current`） |
-| 回归脚本 | ✅ | `tests/run-tests.ps1` 38 项全通过 |
+| 窗口级规则 | ✅ | 两个窗口：目标 `affinity=17`，另一个 `0`；移除规则后回到 `0` |
+| 窗口类只装 0x4 | ✅ | 采集窗口的宿主进程 header `mask=0x4` |
+| 回归脚本 | ✅ | `tests/run-tests.ps1` 40 项全通过 |
 
 ## 已知边界
 

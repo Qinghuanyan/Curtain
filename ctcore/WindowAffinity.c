@@ -155,6 +155,8 @@ static DWORD LoadNameList(LPCWSTR subKeyName, WCHAR (*target)[MAX_PATH + 1], DWO
 	return count;
 }
 
+static VOID LoadWindowRules(VOID);
+
 VOID RefreshWindowAffinityConfig()
 {
 	DWORD now = GetTickCount();
@@ -181,8 +183,125 @@ VOID RefreshWindowAffinityConfig()
 
 	taskbarNameCount = LoadNameList(L"taskbar", taskbarNames, MAX_OVERRIDE_NAMES);
 
+	// 窗口级规则（"只处理这个窗口"）也在这里刷新。
+	LoadWindowRules();
 
 
+
+}
+
+// ------------------------------------------------------------------ window rules
+//
+// window_rules 子键里的每条值数据是 "<mode>|<class>|<title>"：
+//   mode  = capture / taskbar / both
+//   class = 窗口类名（空 = 不限）
+//   title = 标题子串（空 = 不限）
+// 命中某条规则的窗口只按该规则处理；没命中的窗口继续走进程级/全局规则。
+
+#define MAX_WINDOW_RULES 32
+#define WINDOW_RULE_CAPTURE 1
+#define WINDOW_RULE_TASKBAR 2
+
+typedef struct _WINDOW_RULE
+{
+	WCHAR ClassName[256];
+	WCHAR Title[512];
+	DWORD Flags;
+} WINDOW_RULE;
+
+static WINDOW_RULE WindowRules[MAX_WINDOW_RULES];
+static DWORD WindowRuleCount;
+
+static VOID CopyRulePart(LPWSTR destination, DWORD capacity, LPCWSTR source, DWORD length)
+{
+	DWORD copy = length < capacity - 1 ? length : capacity - 1;
+
+	if (copy) CopyMemory(destination, source, copy * sizeof(WCHAR));
+	destination[copy] = L'\0';
+}
+
+static VOID LoadWindowRules(VOID)
+{
+	HKEY key;
+	DWORD index;
+
+
+	WindowRuleCount = 0;
+
+	if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\" HIDE_PREFIX L"config\\window_rules", 0, KEY_READ | KEY_WOW64_64KEY, &key) != ERROR_SUCCESS) return;
+
+
+
+	for (index = 0; index < MAX_WINDOW_RULES; index++)
+	{
+		WCHAR valueName[64];
+		WCHAR data[1024];
+		DWORD valueNameLength = 64;
+		DWORD dataSize = sizeof(data);
+		DWORD valueType = 0;
+		LPCWSTR first;
+		LPCWSTR second;
+		LPCWSTR third;
+
+		if (RegEnumValueW(key, index, valueName, &valueNameLength, NULL, &valueType, (LPBYTE)data, &dataSize) != ERROR_SUCCESS) break;
+		if (valueType != REG_SZ || dataSize < sizeof(WCHAR)) continue;
+
+		data[(dataSize / sizeof(WCHAR)) < 1023 ? (dataSize / sizeof(WCHAR)) : 1023] = L'\0';
+
+		first = data;
+		second = StrChrW(first, L'|');
+		if (!second) continue;
+		third = StrChrW(second + 1, L'|');
+		if (!third) continue;
+
+		{
+			WINDOW_RULE* rule = &WindowRules[WindowRuleCount];
+			DWORD modeLength = (DWORD)(second - first);
+			DWORD classLength = (DWORD)(third - second - 1);
+
+			rule->Flags = 0;
+
+			if (modeLength == 7 && !StrCmpNIW(first, L"capture", 7)) rule->Flags = WINDOW_RULE_CAPTURE;
+			else if (modeLength == 7 && !StrCmpNIW(first, L"taskbar", 7)) rule->Flags = WINDOW_RULE_TASKBAR;
+			else if (modeLength == 4 && !StrCmpNIW(first, L"both", 4)) rule->Flags = WINDOW_RULE_CAPTURE | WINDOW_RULE_TASKBAR;
+			else continue;
+
+			CopyRulePart(rule->ClassName, 256, second + 1, classLength);
+			lstrcpynW(rule->Title, third + 1, 512);
+
+			WindowRuleCount++;
+		}
+	}
+
+	RegCloseKey(key);
+}
+
+// 返回命中的规则位（0 = 没有命中任何窗口规则）。
+static DWORD MatchWindowRules(HWND hwnd)
+{
+	DWORD flags = 0;
+	WCHAR className[256];
+	WCHAR title[512];
+	DWORD index;
+
+	if (!WindowRuleCount) return 0;
+
+	className[0] = L'\0';
+	title[0] = L'\0';
+	GetClassNameW(hwnd, className, 256);
+	GetWindowTextW(hwnd, title, 512);
+
+	for (index = 0; index < WindowRuleCount; index++)
+	{
+		WINDOW_RULE* rule = &WindowRules[index];
+
+		if (rule->ClassName[0] && _wcsicmp(className, rule->ClassName)) continue;
+		if (rule->Title[0] && !StrStrIW(title, rule->Title)) continue;
+
+		flags |= rule->Flags;
+	}
+
+	return flags;
 }
 
 static BOOL ShouldHideFromCapture(DWORD processId)
@@ -221,7 +340,8 @@ VOID ApplyWindowAffinity(HWND hwnd)
 
 	if (!hwnd || !IsWindowVisible(hwnd)) return;
 	if (!GetWindowThreadProcessId(hwnd, &processId) || processId != GetCurrentProcessId()) return;
-	BOOL hideCapture = ShouldHideFromCapture(processId);
+	DWORD ruleFlags = MatchWindowRules(hwnd);
+	BOOL hideCapture = ruleFlags ? (ruleFlags & WINDOW_RULE_CAPTURE) != 0 : ShouldHideFromCapture(processId);
 
 	if (hideCapture)
 	{
@@ -251,7 +371,8 @@ VOID ApplyWindowAffinity(HWND hwnd)
 	ownName[0] = L'\0';
 	GetCachedProcessName(processId, ownName, MAX_PATH);
 
-	BOOL wantTaskbarHide = taskbarMode || IsNameInList(ownName, taskbarNames, taskbarNameCount);
+	BOOL wantTaskbarHide = ruleFlags ? (ruleFlags & WINDOW_RULE_TASKBAR) != 0
+		: (taskbarMode || IsNameInList(ownName, taskbarNames, taskbarNameCount));
 
 	if (wantTaskbarHide)
 	{
@@ -296,7 +417,7 @@ VOID MaintainWindowAffinity()
 	// overhead, so that case is skipped.
 	RefreshWindowAffinityConfig();
 
-	if (!windowStateApplied && captureMode == 0 && taskbarMode == 0 && taskbarNameCount == 0 && !HasWindowOverrides()) return;
+	if (!windowStateApplied && captureMode == 0 && taskbarMode == 0 && taskbarNameCount == 0 && WindowRuleCount == 0 && !HasWindowOverrides()) return;
 
 	// EnumWindows must not be used here: it goes through the NtUserBuildHwndList hook,
 	// which removes the windows of this very process when the process is hidden.

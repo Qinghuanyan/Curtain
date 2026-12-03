@@ -96,6 +96,28 @@ function Get-Affinity([int]$ProcessId) {
     return (($script:affinity | Select-Object -Unique) -join '/')
 }
 
+function Get-FirstWindow([int]$processId) {
+    $script:found = [IntPtr]::Zero
+    [CtTest.U]::EnumWindows({
+            param($h, $l)
+            if ($script:found -ne [IntPtr]::Zero) { return $true }
+            if ([CtTest.U]::IsWindowVisible($h)) {
+                $p = 0
+                [void][CtTest.U]::GetWindowThreadProcessId($h, [ref]$p)
+                if ($p -eq $processId) { $script:found = $h }
+            }
+            $true
+        }, [IntPtr]::Zero) | Out-Null
+    return $script:found
+}
+
+function Get-HwndAffinity([IntPtr]$hwnd) {
+    $a = 0
+    if ($hwnd -eq [IntPtr]::Zero) { return -1 }
+    if ([CtTest.U]::GetWindowDisplayAffinity($hwnd, [ref]$a)) { return [int]$a }
+    return -1
+}
+
 function Set-Rule([string]$Name, [string]$Value) {
     $path = Join-Path $cfg $Name
     Remove-Item $path -Recurse -Force -ErrorAction SilentlyContinue
@@ -131,6 +153,8 @@ public delegate bool EnumWindowsProc(IntPtr h, IntPtr p);
 [DllImport("user32.dll")] public static extern bool GetWindowDisplayAffinity(IntPtr h, out uint a);
 [DllImport("user32.dll")] public static extern IntPtr GetWindowLongPtrW(IntPtr h, int index);
 '@
+
+Remove-Item 'HKLM:\SOFTWARE\\window_rules' -Recurse -Force -ErrorAction SilentlyContinue
 
 '=== T1 版本一致性 ==='
 $headerText = Get-Content (Join-Path $root 'ctapi\ctbuild.h') -Raw
@@ -217,11 +241,11 @@ Check '一个失败则回滚已成功的部分' $rolledBack "summary=$($rollback
 Set-Rule 'nocapture' $null
 $null = Invoke-Curtain @("--inject-pid=$pidA", '--mask=6')
 Set-Rule 'capture' 'notepad.exe'
-Start-Sleep -Seconds 3
+Start-Sleep -Seconds 6
 $affOn = Get-Affinity $pidA
 Set-Rule 'capture' $null
 Set-Rule 'nocapture' 'notepad.exe'
-Start-Sleep -Seconds 4
+Start-Sleep -Seconds 6
 $affOff = Get-Affinity $pidA
 Set-Rule 'nocapture' $null
 Check 'capture 覆盖 → 亲和性 17' ($affOn -match '17') "affinity=$affOn"
@@ -338,6 +362,37 @@ Check '完全还原后窗口样式与亲和性复原' ((-not $toolAfter) -and ($
 
 Stop-TestNotepads
 
+'=== T21 窗口级规则（只处理指定窗口） ==='
+Stop-TestNotepads
+Start-Sleep -Milliseconds 400
+# Win11 记事本会把新实例并成标签页，拿不到第二个进程；用 charmap 当“另一个窗口”。
+Start-Process notepad | Out-Null
+Start-Process charmap | Out-Null
+Start-Sleep -Seconds 2
+$noteWin = @(Get-Process notepad -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 })
+$charmapWin = @(Get-Process charmap -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 })
+if ($noteWin.Count -ge 1 -and $charmapWin.Count -ge 1) {
+    $pidW1 = $noteWin[0].Id
+    $pidW2 = $charmapWin[0].Id
+    $hwnd1 = Get-FirstWindow $pidW1
+    $hwnd2 = Get-FirstWindow $pidW2
+
+    $null = Invoke-Bridge ('{"id":60,"cmd":"addWindowRule","args":{"hwnd":' + $hwnd1.ToInt64() + ',"mode":"capture"}}')
+    Start-Sleep -Seconds 6
+    $affW1 = Get-HwndAffinity $hwnd1
+    $affW2 = Get-HwndAffinity $hwnd2
+    Check '窗口规则只作用于目标窗口' (($affW1 -eq 17) -and ($affW2 -eq 0)) "target=$affW1 other=$affW2"
+
+    $null = Invoke-Bridge ('{"id":61,"cmd":"removeWindowRuleForHwnd","args":{"hwnd":' + $hwnd1.ToInt64() + '}}')
+    Start-Sleep -Seconds 6
+    $affW1b = Get-HwndAffinity $hwnd1
+    Check '移除窗口规则后恢复' ($affW1b -eq 0) "affinity=$affW1b"
+} else {
+    Check '窗口规则只作用于目标窗口' $false "只找到 $($notes.Count) 个带窗口的记事本"
+    Check '移除窗口规则后恢复' $false 'skipped'
+}
+Stop-TestNotepads
+
 '=== T13 失效 pid 清理与紧急复原 ==='
 # 造一条指向不存在进程的规则，prunePids 应当把它删掉。
 $pidKey = 'HKLM:\SOFTWARE\$7cconfig\pid'
@@ -405,7 +460,7 @@ Set-Rule 'process_names' $null
 Set-Rule 'capture' $null
 Set-Rule 'nocapture' $null
 Set-Rule 'taskbar' $null
-foreach ($kind in @('paths', 'registry_paths', 'service_names', 'user_names', 'tcp_local', 'tcp_remote', 'udp', 'startup')) {
+foreach ($kind in @('paths', 'registry_paths', 'service_names', 'user_names', 'tcp_local', 'tcp_remote', 'udp', 'startup', 'window_rules')) {
     Remove-Item (Join-Path 'HKLM:\SOFTWARE\$7cconfig' $kind) -Recurse -Force -ErrorAction SilentlyContinue
 }
 
