@@ -9,8 +9,8 @@
 
 // Written into the ct header (main module +40, WORD at +10) so an injector can tell a stale
 // in-memory copy from the current build. Must fit in a WORD (<= 65535).
-#define CT_BUILD_NUMBER 1923
+#define CT_BUILD_NUMBER 1924
 
-#define CT_BUILD_TIME "2026-12-04 02:02"
+#define CT_BUILD_TIME "2026-12-04 11:13"
 
 #endif

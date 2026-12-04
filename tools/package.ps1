@@ -1,8 +1,10 @@
 ﻿# 打包：便携版 + 安装包（都不依赖常驻服务；注入由控制台按需完成）
+# 用法：tools/package.ps1 [-Dist <目录名>]   默认 release；控制台正从 release 运行时用另一个名字出包。
+param([string]$Dist = 'release')
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
-$dist = Join-Path $root 'release'
+$dist = Join-Path $root $Dist
 $coreX64 = Join-Path $root '$Build\ctcore-x64.dll'
 $coreX86 = Join-Path $root '$Build\ctcore-x86.dll'
 
@@ -16,7 +18,18 @@ foreach ($p in @($coreX64, $coreX86)) {
 $payloadInfo = (Get-ChildItem $coreX64, $coreX86 | ForEach-Object { $_.Name + '@' + $_.LastWriteTime.ToString('MM-dd HH:mm') }) -join ', '
 Write-Host ('payload: ' + $payloadInfo)
 
-if (Test-Path $dist) { Remove-Item $dist -Recurse -Force }
+# 先改名再删：目录里若有正在运行的 exe/dll（例如控制台从 release 里跑），改名会失败，
+# 这时直接报错退出，绝不会删到一半留下残缺的包。
+if (Test-Path $dist) {
+    $probe = $dist + '.old-' + (Get-Date -Format 'yyyyMMddHHmmss')
+    try {
+        Rename-Item -LiteralPath $dist -NewName (Split-Path -Leaf $probe) -ErrorAction Stop
+    }
+    catch {
+        throw "无法清空 $dist：目录里有文件被占用（CurtainConsole 可能正从该目录运行）。请先从托盘「退出」控制台，再重跑打包。"
+    }
+    Remove-Item -LiteralPath $probe -Recurse -Force -ErrorAction SilentlyContinue
+}
 New-Item -ItemType Directory -Path $dist | Out-Null
 
 $dotnet = Join-Path $env:LOCALAPPDATA 'Microsoft\dotnet\dotnet.exe'

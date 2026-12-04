@@ -253,6 +253,7 @@
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
           </button>
         </div>
+        <button class="btn" data-cmd="refresh" title="重新枚举进程；新启动的程序不会自动出现">刷新</button>
         <button class="btn" data-cmd="pick-window" title="窗口会藏起来 2.5 秒，把鼠标移到目标窗口上即可定位它">拾取窗口</button>
         <button class="btn" data-cmd="toggle-pause" id="pause-btn" title="规则保留，只让载荷暂停执行">暂停</button>
         <span class="tag warn" id="paused-tag" hidden>已暂停</span>
@@ -373,7 +374,10 @@
           <h1>自检</h1>
           <p class="sub">确认它真的生效，并明确哪些藏不住。</p>
         </div>
-        <button class="btn primary" data-cmd="refresh">重新检查</button>
+        <div class="stack">
+          <button class="btn" data-cmd="open-verify" title="开一个自己排除采集的窗口，用录屏软件照它">验证窗</button>
+          <button class="btn primary" data-cmd="refresh">重新检查</button>
+        </div>
       </div>
 
       <div class="card">
@@ -1327,7 +1331,13 @@
   }
 
   async function load() {
-    state.data = await call("state");
+    const data = await call("state");
+    // state 失败时保留上一份数据，只提示，别让界面停在旧快照上还以为是最新。
+    if (!data || data.ok === false) {
+      toast("刷新失败：" + ((data && data.error) || "后台没有返回数据"), "bad");
+      return;
+    }
+    state.data = data;
 
     // 服务端的 pending 才是准的：后台任务结束时它会被清空，这时才丢掉本地乐观覆盖。
     const serverPending = new Set(((state.data && state.data.pending) || []).map(Number));
@@ -1345,6 +1355,13 @@
     go("processes");
     load();
   }
+
+  // 新启动的程序不会自动出现：进程页可见时每 5 秒重取一次快照。
+  setInterval(() => {
+    if (document.visibilityState !== "visible") return;
+    if (state.page !== "processes" || state.busy) return;
+    load();
+  }, 5000);
 
   boot();
 })();

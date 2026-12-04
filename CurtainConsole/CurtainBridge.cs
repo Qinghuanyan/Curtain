@@ -524,7 +524,10 @@ internal static class Bridge
     {
         if (!GetCursorPos(out var point)) return new JsonObject { ["ok"] = false, ["error"] = "读不到光标位置" };
 
-        var hwnd = WindowFromPoint(point);
+        // 任务栏 / 桌面同样属于 explorer.exe 且标题为空：直接按 WindowFromPoint 取会命中它们
+        // （日志里就出现过「拾取窗口：explorer.exe#29772「」」）。先按 z 序找光标下有标题的顶层窗口。
+        var hwnd = TopWindowAt(point);
+        if (hwnd == IntPtr.Zero) hwnd = WindowFromPoint(point);
         if (hwnd == IntPtr.Zero) hwnd = GetForegroundWindow();
 
         var root = hwnd != IntPtr.Zero ? GetAncestor(hwnd, GaRoot) : IntPtr.Zero;
@@ -549,6 +552,40 @@ internal static class Bridge
             ["title"] = title.ToString()
         };
     }
+
+    private static readonly HashSet<string> ShellWindowClasses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "WorkerW", "NotifyIconOverflowWindow"
+    };
+
+    /// <summary>光标下最上层的「可见、有标题、非 shell」顶层窗口；EnumWindows 按 z 序从上到下枚举。</summary>
+    private static IntPtr TopWindowAt(Point point)
+    {
+        var found = IntPtr.Zero;
+
+        EnumWindows((hwnd, _) =>
+        {
+            if (!IsWindowVisible(hwnd)) return true;
+            if (ShellWindowClasses.Contains(ClassOf(hwnd))) return true;
+            if (GetWindowTextLengthW(hwnd) == 0) return true;
+            if (!GetWindowRect(hwnd, out var rect)) return true;
+            if (point.X < rect.Left || point.X > rect.Right || point.Y < rect.Top || point.Y > rect.Bottom) return true;
+
+            found = hwnd;
+            return false;
+        }, IntPtr.Zero);
+
+        return found;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Rect
+    {
+        public int Left, Top, Right, Bottom;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
 
     /// <summary>
     /// 完全还原：清空全部规则（含对象类）、把模式与暂停归零、卸载所有进程里的载荷。
@@ -668,7 +705,9 @@ internal static class Bridge
     /// <summary>查 GitHub 最新 Release（5 秒超时；失败只写进结果，不弹窗、不影响界面）。</summary>
     private static JsonObject CheckUpdate()
     {
-        if (_updateInfo is not null && (DateTime.UtcNow - _updateAt).TotalMinutes < 30) return _updateInfo;
+        // 缓存节点只能属于一个父节点：每次返回克隆，否则第二次嵌进响应就会抛
+        // "The node already has a parent"，把后续 state 调用全部打挂。
+        if (_updateInfo is not null && (DateTime.UtcNow - _updateAt).TotalMinutes < 30) return (JsonObject)_updateInfo.DeepClone();
 
         var result = new JsonObject
         {
@@ -701,7 +740,7 @@ internal static class Bridge
             result["error"] = ex.Message;
         }
 
-        _updateInfo = result;
+        _updateInfo = (JsonObject)result.DeepClone();
         _updateAt = DateTime.UtcNow;
         return result;
     }
@@ -1830,7 +1869,9 @@ internal static class Bridge
                 ["observers"] = CountObserversInjected(injected),
                 ["paused"] = config["paused"]!.GetValue<int>()
             },
-            ["update"] = _updateInfo ?? new JsonObject { ["checked"] = false, ["hasUpdate"] = false, ["latest"] = BuildInfo.Version },
+            ["update"] = _updateInfo is null
+                ? new JsonObject { ["checked"] = false, ["hasUpdate"] = false, ["latest"] = BuildInfo.Version }
+                : (JsonNode)_updateInfo.DeepClone(),
             ["elevated"] = IsElevated,
             ["profiles"] = ProfileSummary(),
             ["objects"] = objectEntries,

@@ -22,6 +22,7 @@ Stager/Resources/
 Uninstall/Resources/
 # 发布产物（体积大，按需本地生成）
 release/
+release-*/
 *.zip
 
 tools/.ai-tone/
