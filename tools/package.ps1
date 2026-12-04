@@ -18,19 +18,24 @@ foreach ($p in @($coreX64, $coreX86)) {
 $payloadInfo = (Get-ChildItem $coreX64, $coreX86 | ForEach-Object { $_.Name + '@' + $_.LastWriteTime.ToString('MM-dd HH:mm') }) -join ', '
 Write-Host ('payload: ' + $payloadInfo)
 
-# 先改名再删：目录里若有正在运行的 exe/dll（例如控制台从 release 里跑），改名会失败，
-# 这时直接报错退出，绝不会删到一半留下残缺的包。
+# 清空输出目录：先把每个子项改名（改名失败=有文件被占用，直接报错，绝不删一半），
+# 再统一删除改名后的副本。只动子项不动目录本身——目录自身可能被资源管理器当工作目录占着。
 if (Test-Path $dist) {
-    $probe = $dist + '.old-' + (Get-Date -Format 'yyyyMMddHHmmss')
-    try {
-        Rename-Item -LiteralPath $dist -NewName (Split-Path -Leaf $probe) -ErrorAction Stop
+    $stamp = Get-Date -Format 'yyyyMMddHHmmss'
+    $kids = @(Get-ChildItem -LiteralPath $dist -Force)
+    foreach ($k in $kids) {
+        try {
+            Rename-Item -LiteralPath $k.FullName -NewName ($k.Name + '.stale-' + $stamp) -ErrorAction Stop
+        }
+        catch {
+            throw "无法清空 $dist：$($k.Name) 被占用（CurtainConsole 可能正从该目录运行）。请先从托盘「退出」控制台，再重跑打包。"
+        }
     }
-    catch {
-        throw "无法清空 $dist：目录里有文件被占用（CurtainConsole 可能正从该目录运行）。请先从托盘「退出」控制台，再重跑打包。"
+    foreach ($k in $kids) {
+        Remove-Item -LiteralPath (Join-Path $dist ($k.Name + '.stale-' + $stamp)) -Recurse -Force -ErrorAction SilentlyContinue
     }
-    Remove-Item -LiteralPath $probe -Recurse -Force -ErrorAction SilentlyContinue
 }
-New-Item -ItemType Directory -Path $dist | Out-Null
+New-Item -ItemType Directory -Path $dist -Force | Out-Null
 
 $dotnet = Join-Path $env:LOCALAPPDATA 'Microsoft\dotnet\dotnet.exe'
 $publishDir = Join-Path $dist '_app'
