@@ -235,7 +235,7 @@
       <div class="head">
         <div>
           <h1>进程</h1>
-          <p class="sub">一行一个应用；同名多进程合并成一组，展开可单独处理某个实例。左列让进程从任务管理器、Alt-Tab 和其它程序的查询里消失，右两列只管窗口显示。</p>
+          <p class="sub">一行一个应用，同名多进程合并。左列从任务管理器/Alt-Tab 隐藏，右两列只改窗口。</p>
         </div>
         <div class="stack">
           <button class="btn primary" data-cmd="detach-all" title="卸载所有进程里的 DLL；规则保留">脱离注入</button>
@@ -293,16 +293,14 @@
         </div>
         <div class="empty" id="rows-empty" hidden>
           <b>没有匹配的进程</b>
-          换个关键词，或清除筛选。新启动的程序不会自动出现，点刷新即可。
+          换个关键词，或清除筛选。
           <div><button class="btn" data-cmd="refresh">刷新列表</button></div>
         </div>
       </div>
 
       <p class="note">
-        <b>三个开关互不影响：</b>行上的「隐藏进程」写 <code class="mono">process_names</code>（按应用，重启后仍生效）；
-        展开后对单个实例操作才写 <code class="mono">pid</code>（按实例）。
-        「任务栏」翻转 <code class="mono">WS_EX_TOOLWINDOW</code>；「防截屏」写 <code class="mono">capture</code> / <code class="mono">nocapture</code>。
-        目标进程内 3 秒内应用；注入只装这个进程需要的那几组 hook。
+        <b>三个开关互不影响：</b>「隐藏进程」按应用写 <code class="mono">process_names</code>，单实例才写 <code class="mono">pid</code>；
+        「任务栏」改 <code class="mono">WS_EX_TOOLWINDOW</code>；「防截屏」写 <code class="mono">capture</code> / <code class="mono">nocapture</code>。
       </p>
     </section>
 
@@ -362,8 +360,7 @@
       </div>
 
       <p class="note">
-        <b>为什么这几类不自动列出来：</b>文件、注册表、端口要全盘枚举才准，代价高，而且被注入的进程看到的是过滤后的视图。
-        新增对象类规则时会连带注入 <code class="mono">explorer</code>（文件/服务/端口 hook），否则资源管理器里看不到效果。
+        <b>不自动列出：</b>这几类要全盘枚举才准，代价高；新增规则会连带注入 <code class="mono">explorer</code>，否则看不到效果。
       </p>
     </section>
 
@@ -375,7 +372,8 @@
           <p class="sub">确认它真的生效，并明确哪些藏不住。</p>
         </div>
         <div class="stack">
-          <button class="btn" data-cmd="open-verify" title="开一个自己排除采集的窗口，用录屏软件照它">验证窗</button>
+          <button class="btn" data-cmd="capture-preview" title="把屏幕按采集端视角抓下来，等价于录屏软件看到的画面">采集预览</button>
+          <button class="btn" data-cmd="open-verify" title="开一个自己排除采集的窗口，在采集预览里对照">验证窗</button>
           <button class="btn primary" data-cmd="refresh">重新检查</button>
         </div>
       </div>
@@ -402,7 +400,7 @@
       <div class="head">
         <div>
           <h1>设置</h1>
-          <p class="sub">热键、日志、版本。改动即时生效，不需要重启。</p>
+          <p class="sub">热键、日志、版本；改动即时生效。</p>
         </div>
       </div>
 
@@ -412,16 +410,16 @@
           <label class="sw" style="justify-content:flex-start; gap:12px; width:auto">
             <input type="checkbox" id="hotkey-toggle" />
             <span class="track"></span>
-            <span class="st" style="min-width:0; text-align:left">Ctrl+Alt+H：全部隐藏 / 全部恢复</span>
+            <span class="st" style="min-width:0; text-align:left">全部隐藏 / 恢复（Ctrl+Alt+H）</span>
           </label>
-          <p class="note" style="margin-top:6px">热键被别的程序占用时会注册失败，日志里会写明；关掉开关即可释放。</p>
+          <p class="note" style="margin-top:6px">被占用会注册失败，日志有记录。</p>
 
           <label class="sw" style="justify-content:flex-start; gap:12px; width:auto; margin-top:14px">
             <input type="checkbox" id="tray-toggle" />
             <span class="track"></span>
-            <span class="st" style="min-width:0; text-align:left">关闭窗口时缩到托盘（不退出）</span>
+            <span class="st" style="min-width:0; text-align:left">关闭时缩到托盘</span>
           </label>
-          <p class="note" style="margin-top:6px">托盘右键可「全部恢复 / 紧急复原 / 退出」；双击托盘图标重新打开窗口。</p>
+          <p class="note" style="margin-top:6px">托盘右键恢复 / 退出；双击重开。</p>
         </div>
       </div>
 
@@ -431,8 +429,7 @@
           <button class="btn danger" data-cmd="full-restore" id="full-restore">完全还原</button>
         </div>
         <div class="card-b" style="padding-bottom:6px">
-          <p class="note" style="margin:0">一键回到"装这个工具之前"：清空全部规则（含对象类）、把模式与暂停归零、卸载所有进程里的 DLL；
-            载荷卸载前会把自己改过的任务栏样式与采集排除还原，所以别的程序不会留下"窗口莫名不在任务栏"这类残留。不需要重启。</p>
+          <p class="note" style="margin:0">清空全部规则、模式与暂停归零、卸载所有注入；卸载前会还原任务栏与采集排除。</p>
         </div>
       </div>
 
@@ -462,8 +459,7 @@
           </div>
         </div>
         <div class="card-b" style="padding-bottom:6px">
-          <p class="note" style="margin:0">把当前所有规则（按应用 / 按实例 / 任务栏 / 防截屏）存成一份快照，之后一键切换。
-            文件在 <code class="mono" id="profile-path">%APPDATA%\Curtain\profiles.json</code>。</p>
+          <p class="note" style="margin:0">把当前规则存成快照，一键切换。文件在 <code class="mono" id="profile-path">%APPDATA%\Curtain\profiles.json</code>。</p>
         </div>
         <ul class="list" id="profile-list"></ul>
         <div class="empty" id="profile-empty" hidden>
@@ -486,10 +482,11 @@
           <label class="sw" style="justify-content:flex-start; gap:12px; width:auto; margin-top:12px">
             <input type="checkbox" id="autoupdate-toggle" />
             <span class="track"></span>
-            <span class="st" style="min-width:0; text-align:left">启动时检查更新（只提示，不自动替换）</span>
+            <span class="st" style="min-width:0; text-align:left">启动时查更新（只提示）</span>
           </label>
           <div class="stack" style="margin-top:12px">
-            <button class="btn" data-cmd="open-verify">打开防截屏验证窗</button>
+            <button class="btn" data-cmd="open-verify">打开验证窗</button>
+            <button class="btn" data-cmd="capture-preview">采集预览</button>
           </div>
         </div>
       </div>
@@ -880,7 +877,10 @@
       });
     }
     if (name === "open-verify") {
-      return call("openVerifyWindow").then(() => toast("已打开验证窗：用录屏软件看它是否显示为黑块", "ok"));
+      return call("openVerifyWindow").then(() => toast("已打开验证窗：在「采集预览」里对照", "ok"));
+    }
+    if (name === "capture-preview") {
+      return call("capturePreview").then(() => toast("采集预览已打开：看不到的窗口就是已被排除", "ok"));
     }
     if (name === "open-release") {
       return call("openUrl", { url: "https://github.com/Qinghuanyan/Curtain/releases/latest" });

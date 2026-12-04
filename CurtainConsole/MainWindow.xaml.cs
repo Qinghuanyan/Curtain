@@ -181,6 +181,7 @@ public partial class MainWindow : Window
         // 后台注入完成时推一条事件给界面：命令本身立即返回，结果通过这条事件补上。
         Bridge.StateChanged += OnBridgeStateChanged;
         Bridge.VerifyWindowRequested = () => Dispatcher.BeginInvoke(new Action(OpenVerifyWindow));
+        Bridge.CapturePreviewRequested = () => Dispatcher.BeginInvoke(new Action(OpenCapturePreviewWindow));
 
         Web.CoreWebView2.Navigate("https://app.curtain/index.html");
     }
@@ -234,12 +235,29 @@ public partial class MainWindow : Window
         _source = null;
         Bridge.HotkeySettingsChanged = null;
         Bridge.VerifyWindowRequested = null;
+        Bridge.CapturePreviewRequested = null;
     }
 
     /// <summary>
     /// 验证窗：自己给自己的窗口调 SetWindowDisplayAffinity(17)（同进程允许），
     /// 用户拿录屏软件照一下就能确认"系统层面排除采集"是否真的生效。
     /// </summary>
+    private CapturePreviewWindow? _capturePreview;
+
+    /// <summary>采集预览：等价于"录屏软件看到的画面"，被排除的窗口在里面不可见。</summary>
+    private void OpenCapturePreviewWindow()
+    {
+        if (_capturePreview is not null)
+        {
+            _capturePreview.Activate();
+            return;
+        }
+
+        _capturePreview = new CapturePreviewWindow();
+        _capturePreview.Closed += (_, _) => _capturePreview = null;
+        _capturePreview.Show();
+    }
+
     private void OpenVerifyWindow()
     {
         try

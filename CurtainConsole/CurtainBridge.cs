@@ -113,6 +113,9 @@ internal static class Bridge
     /// <summary>主窗口订阅：打开"验证防截屏"窗口。</summary>
     public static Action? VerifyWindowRequested;
 
+    /// <summary>主窗口订阅：打开"采集预览"窗口（录屏视角）。</summary>
+    public static Action? CapturePreviewRequested;
+
     private static JsonObject? _updateInfo;
     private static DateTime _updateAt = DateTime.MinValue;
 
@@ -227,6 +230,10 @@ internal static class Bridge
             case "openVerifyWindow":
                 VerifyWindowRequested?.Invoke();
                 return new JsonObject { ["ok"] = true, ["summary"] = "已打开验证窗" };
+
+            case "capturePreview":
+                CapturePreviewRequested?.Invoke();
+                return new JsonObject { ["ok"] = true, ["summary"] = "已打开采集预览" };
 
             case "setAutoUpdate":
                 WriteDword("autoupdate", (args["enabled"]?.GetValue<bool>() ?? false) ? 1 : 0);

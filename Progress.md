@@ -14,6 +14,8 @@
 
 ## Recent Changes
 
+- 2026-12-04：新增「采集预览」（BitBlt 录屏视角，500ms 刷新）用于验证防截屏；界面文案精简（副标题/说明/设置项）。
+
 - 2026-12-04：上游遗留链修复——`Service.c` 补 `WriteCTHeader` 的 build/mask 参数与 `ctbuild.h`，
   `Install`/`Uninstall`/`Uninstall64` 补 `ReflectiveDllMain` 共享项；`build.ps1 -IncludeLegacy` 全链 BUILD_OK（1923）。
 - 2026-12-04：构建链修复——`build.ps1` 在 PS 5.1/7 下都能跑（1917→1919 实测 BUILD_OK），默认不再编上游
