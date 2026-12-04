@@ -24,5 +24,6 @@ Uninstall/Resources/
 release/
 release-*/
 *.zip
+.dsh-ops/
 
 tools/.ai-tone/
