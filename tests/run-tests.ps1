@@ -307,7 +307,7 @@ $hiddenAgain = ($probeResumed -match 'after=\[\]')
 Check '恢复后规则重新生效' $hiddenAgain $probeResumed.Trim()
 
 '=== T15 场景保存 / 应用 ==='
-Remove-Item (Join-Path $env:APPDATA 'Curtain\\profiles.json') -Force -ErrorAction SilentlyContinue
+Remove-Item (Join-Path $env:ProgramData 'Curtain\\profiles.json') -Force -ErrorAction SilentlyContinue
 $saved = Invoke-Bridge '{"id":19,"cmd":"saveProfile","args":{"name":"regress"}}'
 $null = Invoke-Bridge '{"id":20,"cmd":"restoreAll"}'
 Start-Sleep -Seconds 2
@@ -424,7 +424,7 @@ Check '对象规则可删除' ($pathsLeft -notcontains 'C:\tmp\t17.txt') "paths=
 '=== T18 场景含对象规则与 schema ==='
 $null = Invoke-Bridge '{"id":43,"cmd":"addRule","args":{"kind":"paths","value":"C:\\tmp\\t18.txt"}}'
 $null = Invoke-Bridge '{"id":44,"cmd":"saveProfile","args":{"name":"objs"}}'
-$profileFile = Join-Path $env:APPDATA 'Curtain\profiles.json'
+$profileFile = Join-Path $env:ProgramData 'Curtain\profiles.json'
 $profileJson = Get-Content $profileFile -Raw | ConvertFrom-Json
 Check '场景文件带 schema 与对象规则' (($profileJson.schema -eq 1) -and (@($profileJson.profiles.objs.paths) -contains 'C:\tmp\t18.txt')) "schema=$($profileJson.schema) paths=$((@($profileJson.profiles.objs.paths)) -join ',')"
 

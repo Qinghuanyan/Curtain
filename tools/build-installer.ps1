@@ -21,7 +21,9 @@ if (-not (Test-Path $source)) { throw "缺少安装目录：$source（先跑 too
 
 $candidates = @(
     "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
-    "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
+    "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+    # 本机已有的 Inno Setup 7 缓存（DBVideo 打包用同一个，复用即可，不必另装）
+    "D:\AIGC\DBVideo\packaging\.cache\innosetup\ISCC.exe"
 )
 $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
 

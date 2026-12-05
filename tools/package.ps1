@@ -39,6 +39,12 @@ New-Item -ItemType Directory -Path $dist -Force | Out-Null
 
 $dotnet = Join-Path $env:LOCALAPPDATA 'Microsoft\dotnet\dotnet.exe'
 $publishDir = Join-Path $dist '_app'
+# 本机增量判断会被“保留 mtime 的写入”骗过（2026-12-05 曾把 08:44 的旧二进制打进包）。
+# 打包前把前端与 C# 源的时间戳刷到当前，强制重新编译——只动时间戳，不动内容。
+Get-ChildItem (Join-Path $root 'CurtainConsole') -Recurse -Include *.cs,*.xaml,*.html,*.css,*.js -ErrorAction SilentlyContinue |
+    Where-Object { $_.FullName -notmatch '\\(bin|obj)\\' } |
+    ForEach-Object { try { $_.LastWriteTime = Get-Date } catch { } }
+
 Write-Host '发布 self-contained 版本（目标机无需 .NET 运行时）...'
 & $dotnet publish (Join-Path $root 'CurtainConsole\CurtainConsole.csproj') -c Release -r win-x64 --self-contained true -o $publishDir -nologo | Out-Null
 if (-not (Test-Path (Join-Path $publishDir 'CurtainConsole.exe'))) { throw 'self-contained 发布失败' }
@@ -171,7 +177,7 @@ if exist "%~dp0CurtainConsole.exe" "%~dp0CurtainConsole.exe" --full-restore >nul
 rem 3) 删除配置键、场景、日志、快捷方式、安装目录。
 reg delete "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Curtain" /f >nul 2>&1
 reg delete "HKLM\SOFTWARE\$7cconfig" /f >nul 2>&1
-rd /s /q "%APPDATA%\Curtain" >nul 2>&1
+rd /s /q "%ProgramData%\Curtain" >nul 2>&1
 rd /s /q "%TEMP%\curtain" >nul 2>&1
 del "%USERPROFILE%\Desktop\Curtain.lnk" >nul 2>&1
 rd /s /q "%ProgramFiles%\Curtain" >nul 2>&1
