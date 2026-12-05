@@ -32,7 +32,8 @@ public partial class App : System.Windows.Application
 
         // 无界面模式里命令会立刻返回、注入在后台跑；进程退出前必须等它收尾。
         Bridge.WaitForPending = raw.Any(a => a.StartsWith("--", StringComparison.Ordinal) &&
-                                              !a.Equals("--launch", StringComparison.OrdinalIgnoreCase));
+                                              !a.Equals("--launch", StringComparison.OrdinalIgnoreCase) &&
+                                              !a.Equals("--observers", StringComparison.OrdinalIgnoreCase));
 
         // 无界面模式，便于脚本化与判据验证。
         var mask = ParseMask(raw);
@@ -44,7 +45,31 @@ public partial class App : System.Windows.Application
         if (args.Contains("--detach-all"))
         {
             var (detached, failed) = Injector.DetachAll();
+            Bridge.PauseObserverWatch(); // 规则还在时，看门狗不许立刻把钩子注回去
             Finish($"detached={detached} failed={failed}");
+            return;
+        }
+
+        if (args.Contains("--maintain-taskbar"))
+        {
+            // 任务栏样式维护现在是控制台跨进程做的：这个入口给脚本化验证用。
+            Finish(Bridge.MaintainTaskbarStyles());
+            return;
+        }
+
+        if (args.Contains("--selftest-rules"))
+        {
+            // 规则→掩码的纯逻辑自检：不需要注入、不需要管理员，秒级，可进 CI。
+            var (text, failures) = Bridge.RunRuleSelfTest();
+            Finish(text, failures == 0 ? 0 : 1);
+            return;
+        }
+
+        if (args.Contains("--observers"))
+        {
+            // 排查"隐藏了但任务管理器还看得见"：先同步一次，再报观察者状态。
+            Bridge.SyncObserversNow();
+            Finish(Bridge.ObserverReport());
             return;
         }
 
@@ -240,9 +265,10 @@ public partial class App : System.Windows.Application
                         Arguments = "--launch"
                     });
                 }
-                catch
+                catch (Exception ex)
                 {
-                    // 用户取消了 UAC：仍然以普通权限打开控制台（功能受限但可只读浏览）
+                    // 用户取消了 UAC（或被策略拒绝）：仍然以普通权限打开控制台，但要留下原因并让界面提示。
+                    Logger.Write($"提权启动失败：{ex.Message}");
                     new MainWindow().Show();
                     return;
                 }
@@ -272,6 +298,21 @@ public partial class App : System.Windows.Application
     private static bool IsElevatedProcess() =>
         new System.Security.Principal.WindowsPrincipal(System.Security.Principal.WindowsIdentity.GetCurrent())
             .IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+
+    /// <summary>提权重启前让出单实例互斥体，否则新实例会被判成"第二个控制台"直接退出。</summary>
+    internal static void ReleaseSingleInstance()
+    {
+        try
+        {
+            _instanceMutex?.ReleaseMutex();
+            _instanceMutex?.Dispose();
+            _instanceMutex = null;
+        }
+        catch
+        {
+            // 没拿到互斥体时 ReleaseMutex 会抛；忽略即可。
+        }
+    }
 
     private static bool TryAcquireSingleInstance()
     {
@@ -405,7 +446,9 @@ public partial class App : System.Windows.Application
         return int.TryParse(text, out var value) ? value : Injector.FeatureAll;
     }
 
-    private static void Finish(string line)
+    private static void Finish(string line) => Finish(line, 0);
+
+    private static void Finish(string line, int exitCode)
     {
         Logger.Write(line);
 
@@ -419,7 +462,7 @@ public partial class App : System.Windows.Application
             // 写不了日志不影响结果
         }
 
-        Current?.Shutdown(0);
+        Current?.Shutdown(exitCode);
     }
 
     private static void FixConfigAcl()

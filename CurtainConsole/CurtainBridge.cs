@@ -190,9 +190,6 @@ internal static class Bridge
             case "state":
                 return BuildState();
 
-            case "setHide":
-                return SetHide(args);
-
             case "setHidePid":
                 return SetHidePid(args);
 
@@ -310,9 +307,39 @@ internal static class Bridge
                 return new JsonObject { ["ok"] = true, ["summary"] = summary };
             }
 
+            case "restartElevated":
+            {
+                // 任务管理器是 High IL 进程，非提权的控制台注入不进去；这里给界面一个"自己提权"的入口。
+                var self = Environment.ProcessPath;
+                if (self is null) return new JsonObject { ["ok"] = false, ["error"] = "拿不到自身路径" };
+
+                try
+                {
+                    // 先让出单实例互斥体，否则提权后的新实例会被当成"第二个控制台"直接退出。
+                    App.ReleaseSingleInstance();
+                    Process.Start(new ProcessStartInfo(self)
+                    {
+                        UseShellExecute = true,
+                        Verb = "runas",
+                        Arguments = "--launch"
+                    });
+                    AddLog("正在以管理员身份重启控制台…");
+                    System.Windows.Application.Current?.Dispatcher.BeginInvoke(
+                        new Action(() => System.Windows.Application.Current.Shutdown()));
+                    return new JsonObject { ["ok"] = true, ["summary"] = "已请求以管理员身份重启" };
+                }
+                catch (Exception ex)
+                {
+                    AddLog($"提权被拒或失败：{ex.Message}");
+                    return new JsonObject { ["ok"] = false, ["error"] = "提权失败：" + ex.Message };
+                }
+            }
+
             case "detachAll":
             {
                 var (detached, failed) = Injector.DetachAll();
+                PauseObserverWatch(); // 规则还在时，看门狗不许立刻把钩子注回去
+                TaskbarStyles.RestoreAll(); // 任务栏样式是控制台跨进程改的，卸载荷不会自动还原
                 AddLog($"脱离全部注入：成功 {detached}，失败 {failed}");
                 return new JsonObject { ["ok"] = true, ["detached"] = detached, ["failed"] = failed };
             }
@@ -490,6 +517,18 @@ internal static class Bridge
     }
 
     /// <summary>观察者（explorer / 任务管理器）里已经注入的个数——进程隐藏是否真的生效看它。</summary>
+    /// <summary>某个"查看程序"（任务管理器 / 资源管理器）是否已被接入。界面直接点名，不用内部术语。</summary>
+    private static bool ObserverInjected(IReadOnlyDictionary<int, CtHeader> injected, string processName)
+    {
+        foreach (var p in Process.GetProcessesByName(processName))
+        {
+            try { if (injected.ContainsKey(p.Id)) return true; }
+            finally { p.Dispose(); }
+        }
+
+        return false;
+    }
+
     private static int CountObserversInjected(IReadOnlyDictionary<int, CtHeader> injected)
     {
         var count = 0;
@@ -645,6 +684,7 @@ internal static class Bridge
     /// <summary>规则在、注入没了（重启或重装之后）时，按当前规则把进程重新注入一遍。</summary>
     private static JsonObject ReinjectAll()
     {
+        _watchPaused = false; // 「重新注入」就是让用户撤回上一次「脱离注入」：看门狗恢复工作
         var rules = ReadRules();
 
         // 邮箱：老的版本会把"隐藏"目标也注进去（mask 0x1）；这里把台账里的 pid 一并对齐，
@@ -684,7 +724,7 @@ internal static class Bridge
 
         if (targets.Count == 0)
         {
-            return new JsonObject { ["ok"] = true, ["count"] = 0, ["summary"] = "观察者已就绪，没有需要重新注入的窗口进程" };
+            return new JsonObject { ["ok"] = true, ["count"] = 0, ["summary"] = "任务管理器 / 资源管理器已接入，没有需要对立的进程" };
         }
 
         QueueWork(targets, () =>
@@ -693,7 +733,7 @@ internal static class Bridge
             foreach (var pid in targets) ReconcilePid(pid, current);
         });
 
-        return new JsonObject { ["ok"] = true, ["count"] = targets.Count, ["summary"] = $"观察者已就绪，正在对齐 {targets.Count} 个进程" };
+        return new JsonObject { ["ok"] = true, ["count"] = targets.Count, ["summary"] = $"正在接入任务管理器 / 资源管理器（{targets.Count} 个进程）" };
     }
 
     private static JsonObject ReinjectPid(int pid)
@@ -962,7 +1002,7 @@ internal static class Bridge
     // ------------------------------------------------------------------ 场景（profile）
 
     private static string ProfilesPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Curtain", "profiles.json");
+        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Curtain", "profiles.json");
 
     private static JsonObject LoadProfiles()
     {
@@ -1203,7 +1243,7 @@ internal static class Bridge
             // 不需要碰目标进程本身。之前连目标一起注入，遇到 Edge/Chrome 这种多进程应用会把
             // 渲染进程也打进去，轻则白付开销，重则标签页崩溃重载——这就是"一注入就像重启"的原因。
             SyncObservers(forceObjects: false);
-            return $"已隐藏 {pids.Count} 个进程（观察者已就绪）";
+            return $"已隐藏 {pids.Count} 个进程（任务管理器 / 资源管理器已接入）";
         }
 
         QueueWork(pids, () =>
@@ -1457,24 +1497,35 @@ internal static class Bridge
         return mask;
     }
 
+    /// <summary>
+    /// 纯函数：给定规则与"该进程是否有可见顶层窗口"，算出需要的掩码。
+    /// 不读注册表、不枚举窗口、无副作用 —— 这样"19 个同名进程只该有 1 个拿到 0x4"能被断言钉死。
+    /// </summary>
+    private static int DesiredMaskPure(string processName, RuleSnapshot rules, bool hide, bool hasVisibleWindow)
+    {
+        // 只有"采集排除"需要载荷：SetWindowDisplayAffinity 被 Windows 限定在窗口所属进程内。
+        // 任务栏样式（WS_EX_TOOLWINDOW）已由控制台跨进程处理（TaskbarStyles.cs），
+        // 因此任务栏规则不再需要注入目标进程 —— 少注入一个进程就少一分风险。
+        var captureWanted = rules.CaptureMode == 2
+                             || (rules.CaptureMode == 1 && hide)
+                             || rules.CaptureNames.Contains(processName, StringComparer.OrdinalIgnoreCase)
+                             || rules.NoCaptureNames.Contains(processName, StringComparer.OrdinalIgnoreCase)
+                             || rules.HasWindowLevelRules;
+
+        var windowWanted = captureWanted;
+
+        // 目标进程永远不拿"隐藏"位：进程隐藏由观察者过滤，目标只可能因窗口类规则被注入。
+        return MaskFor(hide: false, window: windowWanted && hasVisibleWindow, objects: false);
+    }
+
     private static int DesiredMaskFor(int pid, string processName, RuleSnapshot rules)
     {
         var hide = rules.PidRules.Contains(pid) ||
                    rules.NameRules.Contains(processName, StringComparer.OrdinalIgnoreCase);
 
-        // 窗口/采集能力只在真的需要时才装：显式 capture/nocapture 覆盖、taskbar 规则或全局模式。
-        var window = rules.CaptureMode == 2
-                     || (rules.CaptureMode == 1 && hide)
-                     || rules.CaptureNames.Contains(processName, StringComparer.OrdinalIgnoreCase)
-                     || rules.NoCaptureNames.Contains(processName, StringComparer.OrdinalIgnoreCase)
-                     || rules.TaskbarMode
-                     || rules.TaskbarNames.Contains(processName, StringComparer.OrdinalIgnoreCase)
-                     || rules.HasWindowLevelRules;
-
-        // 目标进程不需要任何"隐藏"类 hook：进程隐藏由观察者（explorer / 任务管理器）过滤，
-        // 目标只可能因为窗口相关规则（采集排除 / 任务栏）才需要被注入。
-        return MaskFor(hide: false, window, objects: false);
+        return DesiredMaskPure(processName, rules, hide, CountWindowsOf(pid) > 0);
     }
+
 
     /// <summary>一次命令只读一遍规则，避免 per-pid 反复打开注册表子键。</summary>
     private sealed record RuleSnapshot(
@@ -1525,8 +1576,20 @@ internal static class Bridge
             return;
         }
 
+        // 已经证实注不进去的（ACG/反注入）不再重试：每次重试都可能把目标进程带走一次。
+        lock (StateGate)
+        {
+            if (_injectBlocked.Contains(pid)) return;
+        }
+
         var outcome = Injector.InjectOne(pid, Dll64, Dll32, mask, force);
         AddLog($"PID {pid} 注入对齐（mask=0x{mask:X}）：{outcome.Label}");
+
+        if (outcome.Status == InjectStatus.Protected)
+        {
+            lock (StateGate) { _injectBlocked.Add(pid); }
+            AddLog($"PID {pid} 有反注入/缓解措施：本会话不再重试（重试可能让该进程崩溃）");
+        }
 
         lock (StateGate)
         {
@@ -1535,41 +1598,232 @@ internal static class Bridge
     }
 
     /// <summary>观察者：explorer 渲染 Alt-Tab/任务栏，任务管理器枚举进程；它们不注入就看不到隐藏效果。</summary>
-    private static void SyncObservers(bool forceObjects)
+    // 观察者看门狗：规则只在"点开关那一刻"同步一次，而任务管理器往往之后才被打开、explorer 也可能重启。
+    // 没有看门狗时，后开的观察者拿到的是未过滤的原始结果 —— 进程照样列得出来。
+    private static readonly object ObserverGate = new();
+    private static readonly Dictionary<string, string> ObserverLogged = new();
+    private static System.Threading.Timer? _observerTimer;
+
+    // 「脱离注入」是用户明确要求的"先卸掉"：看门狗不许在 2.5 秒后把它又注回去。
+    // 任何规则变更都会清掉这个暂停（走 SyncObservers 的非看门狗路径）。
+    private static bool _watchPaused;
+
+    // 已经被证实注入不进去的进程（ACG / 反注入）：同会话内不再尝试，避免反复把目标带走。
+    private static readonly HashSet<int> _injectBlocked = new();
+
+    /// <summary>
+    /// 任务栏样式维护（跨进程）：规则说要移除的窗口加 WS_EX_TOOLWINDOW，规则撤销的还原。
+    /// 载荷只做 WDA，窗口样式由控制台直接改目标 HWND —— 避免在被注入的 Chromium 里做窗口操作
+    /// （injector2 实测会让目标 fail-fast 0xc0000409）。
+    /// </summary>
+    public static string MaintainTaskbarStyles()
     {
+        var rules = ReadRules();
+        var modeOn = rules.TaskbarMode;
+        var applied = 0;
+        var reverted = 0;
+
+        foreach (var (hwnd, pid) in TaskbarStyles.VisibleWindows())
+        {
+            if (pid == Environment.ProcessId || pid <= 0) continue;
+
+            var name = ProcessNameOf(pid);
+            if (string.IsNullOrEmpty(name) || Injector.IsExcluded(name)) continue;
+
+            var windowRule = TaskbarWindowRule(hwnd);
+            var want = windowRule ?? (modeOn || rules.TaskbarNames.Contains(name, StringComparer.OrdinalIgnoreCase));
+
+            if (want)
+            {
+                if (TaskbarStyles.Apply(hwnd)) applied++;
+            }
+            else
+            {
+                if (TaskbarStyles.Revert(hwnd)) reverted++;
+            }
+        }
+
+        return $"taskbar applied={applied} reverted={reverted} tracked={TaskbarStyles.AppliedCount}";
+    }
+
+    /// <summary>窗口级规则（mode|class|title）：命中返回是否要移出任务栏，未命中返回 null。</summary>
+    private static bool? TaskbarWindowRule(IntPtr hwnd)
+    {
+        foreach (var spec in ReadGroup("window_rules"))
+        {
+            var parts = spec.Split('|');
+            if (parts.Length < 3) continue;
+
+            var mode = parts[0];
+            var className = parts[1];
+            var title = parts[2];
+
+            if (className.Length > 0 && !string.Equals(TaskbarStyles.ClassName(hwnd), className, StringComparison.OrdinalIgnoreCase)) continue;
+            if (title.Length > 0 && TaskbarStyles.Title(hwnd).IndexOf(title, StringComparison.OrdinalIgnoreCase) < 0) continue;
+
+            return mode is "taskbar" or "both";
+        }
+
+        return null;
+    }
+
+    /// <summary>启动观察者看门狗（幂等）。只在隐藏/对象规则存在时真正干活。</summary>
+    public static void StartObserverWatch()
+    {
+        if (_observerTimer != null) return;
+
+        _observerTimer = new System.Threading.Timer(
+            _ =>
+            {
+                try { SyncObservers(forceObjects: false, fromWatch: true); }
+                catch (Exception ex) { Logger.Write($"观察者看门狗异常：{ex.Message}"); }
+
+                try { MaintainTaskbarStyles(); }
+                catch (Exception ex) { Logger.Write($"任务栏维护异常：{ex.Message}"); }
+            },
+            null,
+            dueTime: 2000,
+            period: 2500);
+    }
+
+
+    /// <summary>「脱离注入」后暂停看门狗，避免它把刚卸掉的钩子又注回去。</summary>
+    public static void PauseObserverWatch()
+    {
+        _watchPaused = true;
+        lock (StateGate) { _injectBlocked.Clear(); }
+    }
+
+    /// <summary>诊断用：立刻做一次观察者同步（--observers）。</summary>
+    public static void SyncObserversNow() => SyncObservers(forceObjects: false);
+
+    /// <summary>诊断用：报告 explorer / 任务管理器是否带 ct 头（排查"任务管理器还看得见"）。</summary>
+    public static string ObserverReport()
+    {
+        var rules = ReadRules();
+        var parts = new List<string>();
+
+        foreach (var name in new[] { "explorer", "Taskmgr" })
+        {
+            var running = Process.GetProcessesByName(name);
+            if (running.Length == 0)
+            {
+                parts.Add(name + "=not-running");
+                continue;
+            }
+
+            var injected = Injector.ReadInjected(running.Select(p => p.Id).ToArray());
+            foreach (var p in running)
+            {
+                try { parts.Add($"{name}({p.Id})={(injected.ContainsKey(p.Id) ? "injected" : "none")}"); }
+                finally { p.Dispose(); }
+            }
+        }
+
+        var count = rules.PidRules.Count + rules.NameRules.Count;
+        return $"elevated={IsElevated} hideRules={count} watchPaused={_watchPaused} " + string.Join(" ", parts);
+    }
+
+    private static void SyncObservers(bool forceObjects, bool fromWatch = false)
+    {
+        if (fromWatch)
+        {
+            if (_watchPaused) return;
+        }
+        else
+        {
+            _watchPaused = false;
+        }
+
         var rules = ReadRules();
         var hideRules = rules.HasHideRules;
         var objects = forceObjects || rules.HasObjectRules;
 
-        if (!hideRules && !objects) return;
+        if (!hideRules && !objects)
+        {
+            ObserverLogged.Clear();
+            return;
+        }
 
         // 观察者只要"看得见隐藏结果"：进程枚举 + 窗口列表过滤；不需要采集维护能力。
         var mask = 0;
         if (hideRules) mask |= Injector.FeatureHideProcess | Injector.FeatureHideWindow;
         if (objects) mask |= Injector.FeatureHideObjects;
 
-        foreach (var observer in new[] { "explorer", "Taskmgr" })
+        lock (ObserverGate)
         {
-            foreach (var process in Process.GetProcessesByName(observer))
+            foreach (var observer in new[] { "explorer", "Taskmgr" })
             {
-                try
+                foreach (var process in Process.GetProcessesByName(observer))
                 {
-                    var outcome = Injector.InjectOne(process.Id, Dll64, Dll32, mask);
-                    if (outcome.Status != InjectStatus.AlreadyCurrent)
+                    try
                     {
-                        AddLog($"注入观察者 {observer}（{process.Id}）：{outcome.Label}（{outcome.Detail}）");
-                    }
+                        var outcome = Injector.InjectOne(process.Id, Dll64, Dll32, mask);
 
-                    lock (StateGate)
-                    {
-                        if (outcome.Injected) Ledger.Add(process.Id);
+                        lock (StateGate)
+                        {
+                            if (outcome.Injected) Ledger.Add(process.Id);
+                        }
+
+                        if (outcome.Status == InjectStatus.AlreadyCurrent) continue;
+
+                        // 看门狗每 2.5 秒跑一遍：同一"观察者+PID+结局"只记一次，不能刷日志。
+                        var logKey = observer + ":" + process.Id;
+                        if (ObserverLogged.TryGetValue(logKey, out var lastLabel) && lastLabel == outcome.Label) continue;
+                        ObserverLogged[logKey] = outcome.Label;
+
+                        AddLog($"接入 {observer}（{process.Id}）：{outcome.Label}（{outcome.Detail}）");
+
+                        // 任务管理器是 High IL：控制台没提权时 OpenProcess 必然返回 5，
+                        // 这不是"进程不存在"，要直接说清为什么任务管理器里还看得见。
+                        if (outcome.Status == InjectStatus.Unauthorized && observer == "Taskmgr")
+                        {
+                            AddLog("任务管理器需要管理员权限才能注入：请右键以管理员身份重新启动控制台。");
+                        }
                     }
-                }
-                finally
-                {
-                    process.Dispose();
+                    catch (Exception ex)
+                    {
+                        AddLog($"注入观察者 {observer} 失败：{ex.Message}");
+                    }
+                    finally
+                    {
+                        process.Dispose();
+                    }
                 }
             }
+        }
+    }
+
+    /// <summary>隐藏规则生效时，给界面一句"为什么任务管理器还看得见"。</summary>
+    private static string ObserverHint(IReadOnlyDictionary<int, CtHeader> injected)
+    {
+        try
+        {
+            var rules = ReadRules();
+            if (!rules.HasHideRules) return string.Empty;
+
+            // 脱离注入后看门狗是暂停的：这时候再说"2 秒内自动补上"就是骗人。
+            if (_watchPaused)
+                return "已脱离注入（规则仍在）：不会自动重注，点「重新注入」或改一次规则即可恢复。";
+
+            var running = Process.GetProcessesByName("Taskmgr");
+            if (running.Length == 0) return string.Empty;
+
+            var anyInjected = false;
+            foreach (var p in running)
+            {
+                try { if (injected.ContainsKey(p.Id)) anyInjected = true; }
+                finally { p.Dispose(); }
+            }
+
+            if (anyInjected) return string.Empty;
+            return IsElevated
+                ? "任务管理器还没被注入（2 秒内自动补上）。"
+                : "任务管理器是 High IL 进程，当前控制台未提权，注入不进去：右键以管理员身份重新启动控制台。";
+        }
+        catch
+        {
+            return string.Empty;
         }
     }
 
@@ -1588,6 +1842,59 @@ internal static class Bridge
         var ok = results.Count(r => r.Outcome.Injected);
         var rollbackText = rolledBack > 0 ? $"，已回滚 {rolledBack} 个" : string.Empty;
         return $"成功 {ok} / 共 {results.Count}{rollbackText}";
+    }
+
+    /// <summary>--selftest-rules：规则→掩码的判断自检（不需要注入、不需要 GUI、不需要管理员）。</summary>
+    public static (string Text, int Failures) RunRuleSelfTest()
+    {
+        var lines = new List<string>();
+        var failures = 0;
+
+        void Check(string name, bool ok, string detail)
+        {
+            if (!ok) failures++;
+            lines.Add($"{(ok ? "PASS" : "FAIL")}  {name}  {detail}");
+        }
+
+        static RuleSnapshot Rules(int captureMode = 0, bool taskbarMode = false,
+            List<string>? names = null, List<string>? capture = null, List<string>? taskbar = null)
+            => new(new List<int>(), names ?? new List<string>(), capture ?? new List<string>(),
+                   new List<string>(), taskbar ?? new List<string>(), captureMode, taskbarMode, false, false);
+
+        var none = Rules();
+        Check("无规则 → 不注入", DesiredMaskPure("msedge.exe", none, false, true) == 0,
+              $"mask=0x{DesiredMaskPure("msedge.exe", none, false, true):X}");
+
+        // 回归点：2026-12-05 给所有同名 Chromium 进程发 0x4，把 renderer 注崩。
+        var capAll = Rules(captureMode: 2);
+        Check("全局采集 + 有窗口 → 0x4", DesiredMaskPure("msedge.exe", capAll, false, true) == 0x4,
+              $"mask=0x{DesiredMaskPure("msedge.exe", capAll, false, true):X}");
+        Check("全局采集 + 无窗口 → 0（renderer 不再被注入）", DesiredMaskPure("msedge.exe", capAll, false, false) == 0,
+              $"mask=0x{DesiredMaskPure("msedge.exe", capAll, false, false):X}");
+
+        var capByName = Rules(capture: new List<string> { "msedge.exe" });
+        Check("按名采集 + 有窗口 → 0x4", DesiredMaskPure("msedge.exe", capByName, false, true) == 0x4,
+              $"mask=0x{DesiredMaskPure("msedge.exe", capByName, false, true):X}");
+        Check("按名采集 + 无窗口 → 0", DesiredMaskPure("msedge.exe", capByName, false, false) == 0,
+              $"mask=0x{DesiredMaskPure("msedge.exe", capByName, false, false):X}");
+
+        var taskbar = Rules(taskbar: new List<string> { "notepad.exe" });
+        Check("任务栏规则 + 有窗口 → 0（样式由控制台跨进程做，不注载荷）",
+              DesiredMaskPure("notepad.exe", taskbar, false, true) == 0,
+              $"mask=0x{DesiredMaskPure("notepad.exe", taskbar, false, true):X}");
+
+        var hideOnly = Rules(names: new List<string> { "msedge.exe" });
+        Check("只有隐藏规则 → 目标 mask=0（靠观察者过滤）", DesiredMaskPure("msedge.exe", hideOnly, true, true) == 0,
+              $"mask=0x{DesiredMaskPure("msedge.exe", hideOnly, true, true):X}");
+
+        var hideMode = Rules(captureMode: 1);
+        Check("采集模式1 + 已隐藏 + 有窗口 → 0x4", DesiredMaskPure("x.exe", hideMode, true, true) == 0x4,
+              $"mask=0x{DesiredMaskPure("x.exe", hideMode, true, true):X}");
+        Check("采集模式1 + 未隐藏 → 0", DesiredMaskPure("x.exe", hideMode, false, true) == 0,
+              $"mask=0x{DesiredMaskPure("x.exe", hideMode, false, true):X}");
+
+        lines.Add($"失败 {failures} 项 / 共 {lines.Count} 项");
+        return (string.Join(Environment.NewLine, lines), failures);
     }
 
     // ------------------------------------------------------------------ 状态
@@ -1874,6 +2181,9 @@ internal static class Bridge
                 ["hiddenRules"] = rules.PidRules.Count + rules.NameRules.Count,
                 ["injected"] = injected.Count,
                 ["observers"] = CountObserversInjected(injected),
+                ["observerExplorer"] = ObserverInjected(injected, "explorer"),
+                ["observerTaskmgr"] = ObserverInjected(injected, "Taskmgr"),
+                ["observerHint"] = ObserverHint(injected),
                 ["paused"] = config["paused"]!.GetValue<int>()
             },
             ["update"] = _updateInfo is null
@@ -1939,10 +2249,6 @@ internal static class Bridge
         Add("进程视图交叉验证", "NtGetNextProcess ≥ 枚举结果",
             $"枚举 {processCount} · NtGetNextProcess {actual}",
             actual >= processCount ? "pass" : "unknown");
-
-        var affinity = QueryOwnAffinity();
-        Add("控制台自身窗口亲和性", "控制台不注入自身，此项仅供参考",
-            affinity < 0 ? "无法查询" : affinity.ToString(), "unknown");
 
         Add("日志落盘", Logger.Folder, File.Exists(Logger.TodayFile) ? "已写入" : "尚无日志",
             Directory.Exists(Logger.Folder) ? "pass" : "unknown");

@@ -183,6 +183,9 @@ public partial class MainWindow : Window
         Bridge.VerifyWindowRequested = () => Dispatcher.BeginInvoke(new Action(OpenVerifyWindow));
         Bridge.CapturePreviewRequested = () => Dispatcher.BeginInvoke(new Action(OpenCapturePreviewWindow));
 
+        // 观察者看门狗：任务管理器后开、explorer 重启时自动补注入（否则后开的那个看得到全部进程）。
+        Bridge.StartObserverWatch();
+
         Web.CoreWebView2.Navigate("https://app.curtain/index.html");
     }
 

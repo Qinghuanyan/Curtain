@@ -32,8 +32,10 @@
   </ItemGroup>
 
   <ItemGroup>
-    <None Update="wwwroot\index.html">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    <!-- 前端拆成 index.html + app.css + app.js（REQ-053 批 D）：整个 wwwroot 一起进输出目录 -->
+    <None Update="wwwroot\**\*">
+      <!-- Always 而非 PreserveNewest：保留 mtime 的写入会让 PreserveNewest 静默跳过拷贝，打出发旧界面 -->
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </None>
   </ItemGroup>
 

@@ -371,8 +371,9 @@ VOID ApplyWindowAffinity(HWND hwnd)
 	ownName[0] = L'\0';
 	GetCachedProcessName(processId, ownName, MAX_PATH);
 
-	BOOL wantTaskbarHide = ruleFlags ? (ruleFlags & WINDOW_RULE_TASKBAR) != 0
-		: (taskbarMode || IsNameInList(ownName, taskbarNames, taskbarNameCount));
+	BOOL wantTaskbarHide = FALSE; /* 任务栏样式已搬到控制台跨进程处理（TaskbarStyles.cs）：
+	   * 在被注入的 Chromium 里做窗口操作会让目标 fail-fast（injector2 实测 0xc0000409 / data 0xa）。
+	   * 载荷只保留 Windows 规定必须进程内的 SetWindowDisplayAffinity。 */
 
 	if (wantTaskbarHide)
 	{

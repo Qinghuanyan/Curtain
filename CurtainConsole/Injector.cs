@@ -173,6 +173,12 @@ internal static class Injector
 
         try
         {
+            // 先问"这个进程允许我注入吗"：ACG/CIG 命中的目标一次都不试。
+            // 实测（2026-12-05）：往 Chromium renderer 里注会触发 0xc0000005 / WER BEX64，
+            // 不是返回失败，是把整个进程带走——所以这里必须前置拦截，而不是"注了再看受保护"。
+            var blockedBy = BlockedByMitigation(handle);
+            if (blockedBy is not null) return new InjectOutcome(InjectStatus.Protected, blockedBy);
+
             var is64 = IsTarget64Bit(processId);
             var dllPath = is64 ? dll64Path : dll32Path;
             if (!File.Exists(dllPath)) return new InjectOutcome(InjectStatus.MissingPayload, dllPath);
@@ -210,6 +216,35 @@ internal static class Injector
         {
             CloseHandle(handle);
         }
+    }
+
+    // ---- 目标缓解措施预检（ACG / CIG） ----
+
+    private const int ProcessMitigationDynamicCode = 2;   // PROCESS_MITIGATION_DYNAMIC_CODE_POLICY (ACG)
+    private const int ProcessMitigationSignature = 8;     // PROCESS_MITIGATION_BINARY_SIGNATURE_POLICY (CIG)
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetProcessMitigationPolicy(IntPtr process, int policy, out uint flags, IntPtr size);
+
+    /// <summary>返回 null 表示可以尝试注入；否则给出拦截原因。</summary>
+    private static string? BlockedByMitigation(IntPtr process)
+    {
+        // ProhibitDynamicCode = BIT0：进程禁止生成/修改可执行内存，反射加载器必然失败。
+        if (ReadMitigation(process, ProcessMitigationDynamicCode, out var acg) && (acg & 0x1) != 0)
+            return "ACG=1（禁止动态代码，注入必然失败，已跳过）";
+
+        // MicrosoftSignedOnly/StoreSignedOnly = BIT0/BIT1：只允许签名映像，手工映射同样过不去。
+        if (ReadMitigation(process, ProcessMitigationSignature, out var cig) && (cig & 0x3) != 0)
+            return "CIG=1（只允许签名映像，已跳过）";
+
+        return null;
+    }
+
+    private static bool ReadMitigation(IntPtr process, int policy, out uint flags)
+    {
+        flags = 0;
+        try { return GetProcessMitigationPolicy(process, policy, out flags, (IntPtr)sizeof(uint)); }
+        catch { return false; }
     }
 
     private static InjectOutcome Inject(IntPtr process, int processId, byte[] dll, int featureMask)
