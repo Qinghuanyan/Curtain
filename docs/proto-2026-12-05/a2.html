@@ -1,0 +1,74 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>A2 · 密度收敛版</title>
+<link rel="stylesheet" href="styles.css"><style>
+.app{display:grid;grid-template-columns:220px minmax(0,1fr);height:100%}
+.nav{background:#fafbfc;border-right:1px solid var(--line);padding:14px 10px;display:flex;flex-direction:column;gap:4px}
+.brand{font-weight:600;padding:2px 10px 12px;font-size:15px}
+.nav button{border:0;background:none;display:flex;gap:10px;align-items:center;padding:9px 10px;border-radius:8px;color:var(--muted);text-align:left;min-height:40px;width:100%}
+.nav button[aria-current=page]{background:var(--sel);color:var(--ink);font-weight:600}
+main{padding:20px 24px 32px;overflow:auto;min-width:0}
+.head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:12px}
+h1{font-size:18px;margin:0 0 2px}.sub{color:var(--muted);margin:0;font-size:13px}
+.toolbar{display:flex;gap:8px;align-items:center;margin-bottom:10px}
+.toolbar .search{flex:1}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+table{width:100%;border-collapse:collapse;table-layout:fixed}
+th:first-child{width:46%}
+th{font-size:11px;font-weight:600;color:var(--faint);text-align:left;padding:6px 12px;border-bottom:1px solid var(--line);white-space:nowrap;letter-spacing:.02em}
+th.r,td.r{text-align:right}
+tbody tr.body-row{height:40px}
+tbody td{padding:0 12px;border-bottom:1px solid #f0f2f5;white-space:nowrap}
+tbody tr.body-row:hover td{background:#f7f9fc}
+td.name-cell{overflow:hidden}
+.nm{font-weight:600}.ex{color:var(--faint);font-size:12px;margin-left:6px;display:inline-block;vertical-align:bottom;max-width:calc(100% - 92px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chev{border:0;background:none;color:var(--faint);width:24px;height:24px;line-height:1;cursor:pointer;margin-right:4px}
+.detail-row td{background:#fbfcfd;padding:0}
+.detail{padding:10px 12px 12px 40px;display:flex;gap:24px;align-items:flex-start;flex-wrap:wrap}
+.kv{font-size:12px;color:var(--muted)}.kv b{color:var(--ink);font-weight:600}
+.inst{font-size:12px;color:var(--muted);display:flex;gap:14px;font-variant-numeric:tabular-nums}
+.status{font-size:11px;color:var(--faint)}
+.status.on{color:var(--ok)}
+.note-box{margin-top:12px}
+.note-box>summary{cursor:pointer;color:var(--muted);font-size:12px;list-style:none}
+.note-box>summary::-webkit-details-marker{display:none}
+.note-box>summary::before{content:"▸ ";color:var(--faint)}
+.note-box[open]>summary::before{content:"▾ "}
+.more{position:relative}.more>summary{list-style:none}.more>summary::-webkit-details-marker{display:none}
+.menu-body{position:absolute;right:0;top:calc(100% + 6px);z-index:30;display:flex;flex-direction:column;gap:2px;min-width:190px;padding:6px;background:#fff;border:1px solid var(--line2);border-radius:10px;box-shadow:0 10px 28px rgba(0,0,0,.12)}
+.menu-body .btn{justify-content:flex-start;text-align:left;border-color:transparent;background:none}
+</style></head><body>
+<div class="app"><nav class="nav"><div class="brand">Curtain</div>
+<button data-page="proc" aria-current="page">▣ 进程</button><button data-page="set" aria-current="false">⚙ 设置</button></nav>
+<main>
+ <div class="head"><div><h1>进程</h1><p class="sub">一行一个应用，同名多进程合并。点应用名前的箭头看实例与注入明细。</p></div>
+ <button class="btn primary" style="border-color:#c02b2b;background:#fff5f5;color:#c02b2b">清空规则</button></div>
+ <div class="toolbar"><label class="search">🔍<input placeholder="搜索进程名、窗口标题或 PID"></label>
+  <button class="chip" aria-pressed="true" style="min-height:36px;padding:4px 10px;font-size:13px">已隐藏 1</button>
+  <button class="chip" aria-pressed="false" style="min-height:36px;padding:4px 10px;font-size:13px">有窗口 6</button>
+  <details class="more"><summary class="btn" style="min-height:36px;padding:4px 12px;font-size:13px;display:inline-flex;align-items:center">更多</summary>
+   <div class="menu-body"><button class="btn">刷新列表</button><button class="btn">拾取窗口</button><button class="btn">暂停</button><button class="btn">卸载 DLL（规则保留）</button></div></details>
+  <span class="num muted" style="font-size:12px;margin-left:2px">7 应用 / 9 进程 · 已注入 1</span></div>
+ <div class="card"><table><thead><tr><th>应用</th><th>PID</th><th class="r">窗口</th><th class="r">隐藏进程</th><th class="r">任务栏</th><th class="r">防截屏</th><th class="r">状态</th></tr></thead>
+  <tbody id="tb"></tbody></table></div>
+ <details class="note-box"><summary>三个开关分别改什么 · 键盘快捷键</summary>
+  <p style="color:var(--muted);font-size:12px;margin:8px 0 0">「隐藏进程」按应用写规则、「任务栏」改窗口样式、「防截屏」按窗口排除采集；三者互不影响。</p></details>
+</main></div>
+<script src="data.js"></script><script>
+var open=0;
+function row(a,i){
+ var st=a.hide?'<span class="status on">● 已注入</span>':'<span class="status">○ 未注入</span>';
+ var main='<tr class="body-row"><td class="name-cell"><button class="chev" data-i="'+i+'">'+(open===i?'▾':'▸')+'</button><span class="nm">'+a.n+'</span><span class="ex">'+a.exe+' · '+a.title+'</span></td>'+
+ '<td class="num">'+a.pid+'</td><td class="r num">'+a.win+'</td>'+
+ '<td class="r">'+sw(a.hide)+'</td><td class="r">'+sw(a.tb)+'</td><td class="r">'+sw(a.cap)+'</td><td class="r">'+st+'</td></tr>';
+ if(open!==i) return main;
+ return main+'<tr class="detail-row"><td colspan="7"><div class="detail">'+
+ '<span class="kv">构建 <b>1930</b></span><span class="kv">掩码 <b>0x3</b></span>'+
+ '<span class="kv">规则 <b>process_names</b></span>'+
+ '<span class="inst">'+a.pid+' · '+a.win+' 窗口 · '+a.title+'</span></div></td></tr>';
+}
+function draw(){document.getElementById("tb").innerHTML=APPS.map(row).join("")}
+draw();
+document.addEventListener("click",function(e){
+ var c=e.target.closest(".chev");if(c){open=(open===+c.dataset.i?-1:+c.dataset.i);draw();return}
+ var t=e.target.closest(".sw");if(t){t.setAttribute("aria-checked",t.getAttribute("aria-checked")==="true"?"false":"true")}
+});
+</script></body></html>

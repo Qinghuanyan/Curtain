@@ -1,0 +1,1651 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>幕 Curtain · 控制台</title>
+<style>
+:root{
+  --sans:"Segoe UI","Microsoft YaHei UI","Microsoft YaHei","PingFang SC","Hiragino Sans GB",system-ui,sans-serif;
+  --mono:"Cascadia Mono","Consolas","SFMono-Regular",ui-monospace,monospace;
+  --ground:#F4F2EC;
+  --panel:#FAF9F5;
+  --card:#FFFFFF;
+  --ink:#17191C;
+  --ink-2:#54585E;
+  --ink-3:#6C7076;
+  --ink-4:#A8A69B;
+  --line:#E4E0D5;
+  --line-2:#D6D1C3;
+  --accent:#2F4BB5;
+  --accent-ink:#243A93;
+  --accent-soft:#E8EBF8;
+  --warn:#96590A;
+  --warn-soft:#FAEFD9;
+  --warn-line:#C79A5B;
+  --danger:#A03A32;
+  --ok:#2C6B4F;
+  --r-sm:7px; --r:9px; --r-lg:12px;
+  --sh-1:0 1px 2px rgba(35,30,20,.05),0 2px 6px rgba(35,30,20,.04);
+  --sh-2:0 2px 4px rgba(35,30,20,.06),0 16px 38px rgba(35,30,20,.14);
+  --ease:cubic-bezier(.2,.8,.28,1);
+}
+*,*::before,*::after{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--ground);color:var(--ink);font-family:var(--sans);font-size:14px;line-height:1.55;
+  -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;overflow:hidden}
+h1,h2,h3,h4,p{margin:0}
+button{font:inherit;color:inherit}
+::selection{background:#C7D0EE;color:#111318}
+.ic{width:18px;height:18px;flex:0 0 auto;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.ic.sm{width:15px;height:15px}
+.sprite{position:absolute;width:0;height:0;overflow:hidden}
+.scroll::-webkit-scrollbar{width:12px;height:12px}
+.scroll::-webkit-scrollbar-thumb{background:#D3CEC0;border:3px solid var(--ground);border-radius:99px}
+.scroll::-webkit-scrollbar-thumb:hover{background:#BDB7A6}
+.scroll::-webkit-scrollbar-track{background:transparent}
+
+/* ---------- shell ---------- */
+.shell{height:100%;display:flex;flex-direction:column}
+.topbar{flex:0 0 auto;height:56px;display:flex;align-items:center;gap:16px;padding:0 14px 0 18px;
+  background:var(--panel);border-bottom:1px solid var(--line);position:relative;z-index:30}
+.brand{display:flex;align-items:center;gap:9px;min-width:0}
+.mark{width:26px;height:26px;display:grid;place-items:center;color:var(--accent)}
+.mark svg{width:22px;height:22px}
+.bname{font-size:16px;font-weight:650;letter-spacing:.10em;line-height:1}
+.bver{font-size:11.5px;color:var(--ink-3);font-family:var(--mono);letter-spacing:.01em;
+  border-left:1px solid var(--line-2);margin-left:3px;padding-left:9px}
+.tstate{display:flex;align-items:center;gap:6px;margin-left:2px}
+.pill{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 9px;border-radius:999px;
+  font-size:11.5px;color:var(--ink-2);background:rgba(23,25,28,.04);border:1px solid transparent;white-space:nowrap}
+.pill i{width:5px;height:5px;border-radius:50%;background:var(--ok)}
+.pill.warn i{background:var(--warn)}
+.pill.mono{font-family:var(--mono)}
+.tactions{margin-left:auto;display:flex;align-items:center;gap:8px}
+.btn{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 12px;border-radius:var(--r-sm);
+  border:1px solid var(--line-2);background:var(--card);color:var(--ink);font-size:13px;font-weight:500;
+  cursor:pointer;transition:background .13s,border-color .13s,transform .13s,box-shadow .13s;white-space:nowrap}
+.btn:hover{background:#fff;border-color:#BDB6A4;box-shadow:var(--sh-1)}
+.btn:active{transform:translateY(1px)}
+.btn.ghost{background:transparent}
+.btn.ghost:hover{background:rgba(23,25,28,.045)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;box-shadow:0 1px 2px rgba(36,58,147,.28)}
+.btn.primary:hover{background:#2A44A6;border-color:#2A44A6}
+.btn.icon{padding:0;width:32px;justify-content:center}
+.btn.sm{height:27px;padding:0 9px;font-size:12.5px;gap:5px}
+.btn.danger{color:var(--danger);border-color:#DCC3BF}
+.btn.danger:hover{background:#FBF0EE;border-color:#C99C96}
+button:focus-visible,.row:focus-visible,.sw:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+.pausebar{flex:0 0 auto;display:flex;align-items:center;gap:10px;padding:8px 18px;background:var(--warn-soft);
+  border-bottom:1px solid #EBD7B4;color:#6E4306;font-size:12.5px}
+.pausebar b{font-weight:650;color:#5B3704}
+.pausebar .btn{margin-left:auto;height:26px;font-size:12.5px;background:#fff;border-color:#E0C69B;color:#6E4306}
+.pausebar[hidden]{display:none}
+
+/* ---------- body ---------- */
+.body{flex:1;display:flex;min-height:0}
+.rail{flex:0 0 206px;width:206px;border-right:1px solid var(--line);padding:12px 10px 10px;display:flex;flex-direction:column;gap:1px;background:var(--ground)}
+.nav{display:flex;align-items:center;gap:10px;height:33px;padding:0 10px;border:0;border-radius:var(--r-sm);
+  background:transparent;color:var(--ink-2);font-size:13.5px;cursor:pointer;text-align:left;width:100%;
+  transition:background .12s,color .12s}
+.nav:hover{background:rgba(23,25,28,.045);color:var(--ink)}
+.nav[aria-current="page"]{background:var(--accent-soft);color:var(--accent-ink);font-weight:650}
+.nav .n{margin-left:auto;font-size:11.5px;font-family:var(--mono);color:var(--ink-3);font-variant-numeric:tabular-nums}
+.nav[aria-current="page"] .n{color:var(--accent-ink);opacity:.72}
+.rail-sep{height:1px;background:var(--line);margin:10px 10px}
+.rail-foot{margin-top:auto;padding:10px 10px 4px;font-size:11.5px;color:var(--ink-3);line-height:1.7}
+.rail-foot .k{color:var(--ink-3)}
+.rail-foot code{font-family:var(--mono);font-size:11px;color:var(--ink-2)}
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+.scroll{flex:1;overflow:auto;overflow-x:hidden;padding:0 26px 44px;scrollbar-gutter:stable}
+
+/* ---------- view head ---------- */
+.viewhead{display:flex;align-items:flex-end;gap:18px;padding:20px 0 14px}
+.vh-l{min-width:0}
+h1{font-size:21px;font-weight:650;letter-spacing:.01em;line-height:1.2}
+.vh-sub{margin-top:4px;font-size:12.5px;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.vh-sub b{color:var(--ink-2);font-weight:600}
+.vh-r{margin-left:auto;display:flex;align-items:center;gap:8px}
+select.sort{height:30px;border:1px solid var(--line-2);background:var(--card);border-radius:var(--r-sm);
+  font-size:12.5px;color:var(--ink-2);padding:0 6px;cursor:pointer}
+
+/* ---------- toolbar ---------- */
+.toolbar{display:flex;align-items:center;gap:8px;position:sticky;top:0;z-index:20;padding:6px 0 11px;background:var(--ground);flex-wrap:wrap}
+.search{position:relative;flex:0 0 306px;max-width:100%}
+.search input{width:100%;height:32px;border:1px solid var(--line-2);background:var(--card);border-radius:var(--r-sm);
+  padding:0 44px 0 31px;font-family:inherit;font-size:12.5px;color:var(--ink);transition:border-color .15s,box-shadow .15s}
+.search input::placeholder{color:var(--ink-3)}
+.search input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(47,75,181,.12)}
+.search .si{position:absolute;left:9px;top:8px;color:var(--ink-3);width:15px;height:15px}
+.search kbd{position:absolute;right:7px;top:7px;height:18px;min-width:18px;display:grid;place-items:center;
+  font-family:var(--mono);font-size:10.5px;color:var(--ink-3);border:1px solid var(--line);border-radius:4px;background:var(--panel);padding:0 4px}
+.chips{display:flex;gap:5px;flex-wrap:wrap}
+.chip{height:27px;padding:0 9px;border-radius:999px;border:1px solid var(--line-2);background:transparent;color:var(--ink-2);
+  font-size:12.5px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;transition:background .12s,color .12s,border-color .12s}
+.chip:hover{border-color:var(--ink-3);color:var(--ink)}
+.chip b{font-weight:600;font-variant-numeric:tabular-nums;opacity:.6;font-size:11.5px}
+.chip[aria-pressed="true"]{background:var(--ink);border-color:var(--ink);color:#fff}
+.chip[aria-pressed="true"] b{opacity:.66}
+.chip.right{margin-left:auto}
+
+/* ---------- observer strip ---------- */
+.observer{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:11px 13px;border:1px solid var(--line);
+  border-radius:var(--r);background:var(--card);margin-bottom:12px;box-shadow:var(--sh-1)}
+.ob-lead{display:flex;align-items:center;gap:9px;flex:0 0 auto}
+.ob-lead .lic{width:28px;height:28px;border-radius:7px;display:grid;place-items:center;background:var(--accent-soft);color:var(--accent-ink)}
+.ob-lead .lic svg{width:16px;height:16px}
+.ob-lead b{display:block;font-size:12.5px;font-weight:650;line-height:1.35}
+.ob-lead span{display:block;font-size:11.5px;color:var(--ink-3);line-height:1.35}
+.chain{display:flex;align-items:center;gap:0;flex-wrap:wrap;margin-left:4px}
+.node{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 8px;border-radius:6px;font-size:11.5px;
+  background:#F2F0E8;color:var(--ink-2);border:1px solid transparent;white-space:nowrap}
+.node i{width:5px;height:5px;border-radius:50%;background:var(--ok)}
+.node.miss{background:var(--warn-soft);color:#6E4306;border-color:#EBD7B4;border-style:dashed}
+.node.miss i{background:var(--warn)}
+.node.target{background:var(--accent-soft);color:var(--accent-ink)}
+.node.target i{background:var(--accent)}
+.link{display:block;width:18px;height:1px;background:var(--line-2);position:relative;flex:0 0 auto}
+.link::after{content:"";position:absolute;right:0;top:-2px;width:4px;height:4px;border-right:1px solid var(--line-2);border-top:1px solid var(--line-2);transform:rotate(45deg)}
+.observer .btn{margin-left:auto}
+
+/* ---------- table ---------- */
+.tablewrap{min-width:0}
+.thead,.row{display:grid;grid-template-columns:minmax(0,1fr) 64px 70px 84px 92px 92px 92px 118px 30px;align-items:center}
+.thead{height:31px;padding:0 10px;color:var(--ink-3);font-size:11.5px;letter-spacing:.03em;
+  border-bottom:1px solid var(--line-2);position:sticky;top:47px;background:var(--ground);z-index:18}
+.thead .h-proc,.thead .h-hide,.thead .h-task,.thead .h-cap{text-align:center}
+.thead .h-cpu,.thead .h-mem{text-align:right;padding-right:9px}
+.thead .h-st{padding-left:8px}
+.cell-proc{text-align:center;font-size:12px;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.cell-cpu,.cell-mem{text-align:right;font-size:12px;color:var(--ink-2);font-variant-numeric:tabular-nums;padding-right:9px}
+.cell-mem{color:var(--ink-3)}
+.app{border-bottom:1px solid var(--line)}
+.row{padding:7px 10px;min-height:55px;cursor:pointer;transition:background .12s}
+.row:hover{background:rgba(23,25,28,.032)}
+.app.open>.row{background:var(--card);box-shadow:inset 0 1px 0 var(--line)}
+.app.flash>.row{animation:flash 1.5s var(--ease)}
+@keyframes flash{0%{background:#DCE3F8}60%{background:#EDF0FB}100%{background:transparent}}
+.cell-name{display:flex;align-items:center;gap:11px;min-width:0;padding-right:8px}
+.tile{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;flex:0 0 auto}
+.tile svg{width:16px;height:16px;stroke-width:1.75}
+.nm{min-width:0}
+.nm1{font-size:13.5px;font-weight:600;letter-spacing:.005em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.35}
+.nm1 .badge{display:inline-block;margin-left:7px;font-size:10.5px;font-weight:500;color:var(--accent-ink);
+  background:var(--accent-soft);border-radius:4px;padding:1px 5px;vertical-align:1.5px;letter-spacing:0}
+.nm2{margin-top:1px;font-size:11.5px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  font-variant-numeric:tabular-nums;display:flex;align-items:center;gap:6px}
+.nm2 .exe{font-family:var(--mono);font-size:11px;color:var(--ink-2)}
+.nm2 .dot{color:var(--ink-4)}
+.nm2 .cut{font-size:10.5px;color:var(--ok);border:1px solid #CBDCD2;background:#EDF5F0;border-radius:4px;padding:0 4px;line-height:15px;letter-spacing:0}
+.cell-sw{display:flex;justify-content:center}
+.cell-sw.na{color:var(--ink-4);font-size:13px}
+.cell-st{padding-left:8px;min-width:0}
+.cell-x{display:flex;justify-content:flex-end;color:var(--ink-4)}
+.chev{transition:transform .18s var(--ease)}
+.app.open .chev{transform:rotate(90deg);color:var(--ink-2)}
+
+.sw{position:relative;width:34px;height:19px;border-radius:999px;border:1px solid var(--line-2);background:#E6E2D6;
+  padding:0;cursor:pointer;flex:0 0 auto;transition:background .16s,border-color .16s}
+.sw::after{content:"";position:absolute;top:1.5px;left:1.5px;width:14px;height:14px;border-radius:50%;background:#fff;
+  box-shadow:0 1px 2px rgba(24,20,12,.22);transition:transform .19s cubic-bezier(.2,.85,.3,1.06),background .16s}
+.sw[aria-checked="true"]{background:var(--accent);border-color:var(--accent)}
+.sw[aria-checked="true"]::after{transform:translateX(15px)}
+.sw[data-state="pending"]{background:var(--warn-soft);border:1px dashed var(--warn-line)}
+.sw[data-state="pending"]::after{transform:translateX(15px);background:var(--warn)}
+.sw[data-state="blocked"]{background:repeating-linear-gradient(135deg,#DBD5C6 0 3px,#EDE9DE 3px 6px);border-color:#C4BDA9}
+.sw[data-state="blocked"]::after{transform:translateX(15px);background:#9A9486}
+.sw[data-state="partial"]{background:linear-gradient(90deg,var(--accent) 0 50%,#DCD6C6 50% 100%);border-color:#B9B2A0}
+.sw[data-state="partial"]::after{transform:translateX(15px);background:#fff}
+.sw[data-state="paused"],.sw[disabled]{opacity:.45;cursor:not-allowed}
+.sw:hover{filter:brightness(.97)}
+
+.st{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ink-2);white-space:nowrap;font-variant-numeric:tabular-nums}
+.st i{width:6px;height:6px;border-radius:50%;background:currentColor;flex:0 0 auto}
+.st .t{font-weight:500}
+.st.ok{color:var(--accent-ink)}
+.st.pend{color:var(--warn)}
+.st.block{color:#5E6267}
+.st.off{color:var(--ink-3)}
+.st.paused{color:var(--ink-3)}
+
+/* ---------- detail ---------- */
+.detail{display:grid;grid-template-rows:0fr;transition:grid-template-rows .24s var(--ease);background:var(--card)}
+.app.open .detail{grid-template-rows:1fr}
+.detail>.inner{overflow:hidden;min-height:0}
+.detail-grid{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:22px;padding:2px 12px 20px 51px}
+.procs{width:100%;border-collapse:collapse;font-size:12.5px;table-layout:fixed}
+.procs th{text-align:left;font-weight:500;font-size:11px;letter-spacing:.04em;color:var(--ink-3);padding:0 10px 6px 0;white-space:nowrap}
+.procs td{padding:7px 10px 7px 0;border-top:1px solid var(--line);color:var(--ink-2);vertical-align:middle}
+.pid{font-family:var(--mono);font-size:11.5px;color:var(--ink);font-variant-numeric:tabular-nums;width:70px}
+.ttl{max-width:250px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-2)}
+.procs .act{text-align:right;white-space:nowrap}
+.mini{display:inline-block;font-size:10.5px;line-height:16px;padding:0 5px;border-radius:4px;letter-spacing:.01em}
+.mini.ok{color:#1F5B40;background:#E9F2ED;border:1px solid #CDE0D5}
+.mini.wait{color:var(--warn);background:var(--warn-soft);border:1px solid #EBD7B4}
+.mini.bad{color:#6B6360;background:#F1EEE6;border:1px solid #DFD9CA}
+.link{background:none;border:0;padding:0;color:var(--accent);font-size:12px;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+.link:hover{color:var(--accent-ink)}
+.proc-more{font-size:11.5px;color:var(--ink-3);padding-top:8px}
+
+.side{border:1px solid var(--line);border-radius:var(--r);background:var(--panel);padding:12px 13px;align-self:start}
+.side-head{display:flex;align-items:baseline;gap:8px;margin-bottom:3px}
+.side-head h4{font-size:12.5px;font-weight:650}
+.side-head span{margin-left:auto;font-size:11px;color:var(--ink-3);font-family:var(--mono)}
+.cause{display:grid;grid-template-columns:15px minmax(0,1fr);gap:9px;padding:8px 0;border-top:1px solid var(--line)}
+.cause:first-of-type{border-top:0;padding-top:6px}
+.pm{width:15px;height:15px;border-radius:50%;display:grid;place-items:center;font-size:10px;font-weight:700;
+  background:rgba(23,25,28,.055);color:var(--ink-3);margin-top:2px}
+.cause[data-hit="1"] .pm{background:var(--warn-soft);color:var(--warn);box-shadow:inset 0 0 0 1px #E8D2AB}
+.cause[data-hit="1"] b{color:#6E4306}
+.cause b{display:block;font-size:12px;font-weight:650;color:var(--ink-2)}
+.cause span{display:block;font-size:11.5px;color:var(--ink-3);line-height:1.5}
+.kv{display:flex;gap:10px;align-items:baseline;border-top:1px dashed var(--line);padding:7px 0 0;margin-top:8px;font-size:11px}
+.kv .k{flex:0 0 52px;color:var(--ink-4)}
+.kv code{font-family:var(--mono);font-size:10.5px;color:var(--ink-2);word-break:break-all;line-height:1.5}
+
+/* ---------- footer of list ---------- */
+.listfoot{display:flex;align-items:center;gap:10px;padding:11px 2px;font-size:11.5px;color:var(--ink-3);font-variant-numeric:tabular-nums;flex-wrap:wrap}
+.listfoot .btn:first-of-type{margin-left:auto}
+
+/* ---------- empty ---------- */
+.empty{padding:64px 0 72px;text-align:center}
+.empty .eic{width:40px;height:40px;border-radius:11px;background:#EDEAE1;display:grid;place-items:center;margin:0 auto 12px;color:var(--ink-3)}
+.empty .eic svg{width:20px;height:20px}
+.empty b{display:block;font-size:14px;font-weight:600}
+.empty span{display:block;margin-top:4px;font-size:12.5px;color:var(--ink-3)}
+.empty .btn{margin-top:14px}
+
+/* ---------- rules ---------- */
+.rtable{width:100%;border-collapse:collapse;table-layout:fixed}
+.rtable th{text-align:left;font-weight:500;font-size:11px;letter-spacing:.04em;color:var(--ink-3);padding:8px 12px 8px 0;border-bottom:1px solid var(--line-2)}
+.rtable td{padding:11px 12px 11px 0;border-bottom:1px solid var(--line);vertical-align:middle;font-size:12.5px;color:var(--ink-2)}
+.rtable tr:hover td{background:rgba(23,25,28,.022)}
+.rtable .rname{font-size:13px;color:var(--ink);font-weight:500}
+.rtable .rmatch{font-family:var(--mono);font-size:11px;color:var(--ink-3);margin-top:1px;word-break:break-all}
+.kind{display:inline-flex;align-items:center;gap:5px;height:21px;padding:0 7px;border-radius:5px;font-size:11px;
+  background:#EFECE3;color:var(--ink-2);white-space:nowrap}
+.kind svg{width:12px;height:12px}
+.rtable td.c{text-align:center}
+.rtable td.r{text-align:right;white-space:nowrap}
+.composer{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:11px 12px;border:1px solid var(--accent);
+  border-radius:var(--r);background:#FBFAFE;margin-bottom:10px;box-shadow:0 0 0 3px rgba(47,75,181,.08)}
+.composer select,.composer input{height:30px;border:1px solid var(--line-2);border-radius:6px;background:#fff;
+  font-family:inherit;font-size:12.5px;padding:0 8px;color:var(--ink)}
+.composer input.k2{font-family:var(--mono);font-size:11.5px}
+.composer .sp{margin-left:auto}
+
+/* ---------- checks ---------- */
+.summary{display:flex;align-items:center;gap:22px;flex-wrap:wrap;padding:12px 14px;border:1px solid var(--line);
+  border-radius:var(--r);background:var(--card);margin-bottom:12px;box-shadow:var(--sh-1)}
+.sm-item{display:flex;align-items:baseline;gap:7px}
+.sm-item b{font-size:19px;font-weight:650;font-variant-numeric:tabular-nums;line-height:1}
+.sm-item span{font-size:11.5px;color:var(--ink-3)}
+.sm-item.ok b{color:var(--accent-ink)}
+.sm-item.fail b{color:var(--danger)}
+.sm-item.skip b{color:var(--ink-3)}
+.sm-note{margin-left:auto;display:flex;align-items:center;gap:10px}
+.ctable{width:100%;border-collapse:collapse}
+.ctable th{text-align:left;font-weight:500;font-size:11px;letter-spacing:.04em;color:var(--ink-3);padding:8px 12px 8px 0;border-bottom:1px solid var(--line-2)}
+.ctable td{padding:10px 12px 10px 0;border-bottom:1px solid var(--line);font-size:12.5px;vertical-align:top;color:var(--ink-2)}
+.ctable .grp td{padding:18px 0 7px;border-bottom:1px solid var(--line-2);font-size:11px;letter-spacing:.06em;color:var(--ink-3)}
+.ctable .grp:first-child td{padding-top:2px}
+.ctable .crit{color:var(--ink);font-weight:500}
+.ctable code{font-family:var(--mono);font-size:11px;color:var(--ink-2)}
+.verdict{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;padding:2px 7px;border-radius:5px;white-space:nowrap}
+.verdict.ok{color:#1F5B40;background:#E9F2ED;border:1px solid #CFE1D6}
+.verdict.fail{color:var(--danger);background:#FBEEEC;border:1px solid #EED2CE}
+.verdict.skip{color:var(--ink-3);background:#F0EDE4;border:1px solid #E1DCCE}
+.hintline{display:block;margin-top:3px;font-size:11px;color:var(--warn);font-weight:400}
+
+/* ---------- logs ---------- */
+.loglist{border-top:1px solid var(--line)}
+.logrow{display:grid;grid-template-columns:74px 56px minmax(0,1fr) 132px;gap:12px;align-items:baseline;
+  padding:8px 6px;border-bottom:1px solid var(--line);font-size:12.5px}
+.logrow:hover{background:rgba(23,25,28,.022)}
+.lt{font-family:var(--mono);font-size:11px;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.lv{font-size:10.5px;letter-spacing:.03em;padding:1px 5px;border-radius:4px;text-align:center;white-space:nowrap}
+.lv.info{color:var(--ink-2);background:#EFECE3}
+.lv.ok{color:#1F5B40;background:#E9F2ED}
+.lv.warn{color:var(--warn);background:var(--warn-soft)}
+.lv.err{color:var(--danger);background:#FBEEEC}
+.lm{color:var(--ink-2);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ls{font-family:var(--mono);font-size:11px;color:var(--ink-4);text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* ---------- settings ---------- */
+.setgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 40px}
+.sect{border-top:1px solid var(--line-2);padding:15px 0 6px;min-width:0}
+.sect h2{font-size:12px;font-weight:650;letter-spacing:.05em;color:var(--ink-3);margin-bottom:2px}
+.sect .sdesc{font-size:11.5px;color:var(--ink-3);margin-bottom:6px}
+.srow{display:flex;align-items:center;gap:14px;padding:9px 0;border-bottom:1px solid var(--line)}
+.srow:last-child{border-bottom:0}
+.srow>div:first-child{min-width:0;flex:1}
+.srow b{display:block;font-size:13px;font-weight:500;color:var(--ink)}
+.srow span{display:block;font-size:11.5px;color:var(--ink-3);margin-top:1px}
+.srow .sw{flex:0 0 auto}
+.keys{display:inline-flex;gap:4px;background:none;border:0;padding:0;cursor:pointer}
+.keycap{display:inline-grid;place-items:center;min-width:26px;height:24px;padding:0 6px;border-radius:5px;
+  border:1px solid var(--line-2);border-bottom-width:2px;background:var(--card);font-family:var(--mono);font-size:11px;color:var(--ink-2)}
+.keys:hover .keycap{border-color:var(--ink-3);color:var(--ink)}
+.keys.rec .keycap{background:var(--accent-soft);border-color:var(--accent);color:var(--accent-ink)}
+.tag{font-size:11px;padding:2px 7px;border-radius:5px;background:#EFECE3;color:var(--ink-2);white-space:nowrap}
+.tag.ok{background:#E9F2ED;color:#1F5B40}
+.tag.acc{background:var(--accent-soft);color:var(--accent-ink)}
+.vline{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--line);font-size:12.5px;color:var(--ink-2)}
+.vline:last-child{border-bottom:0}
+.vline code{font-family:var(--mono);font-size:11px;color:var(--ink)}
+.snap{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
+.snap:last-of-type{border-bottom:0}
+.snap .dot{width:7px;height:7px;border-radius:50%;background:var(--accent);flex:0 0 auto}
+.snap .sn{flex:1;min-width:0}
+.snap b{display:block;font-size:12.5px;font-weight:600}
+.snap span{display:block;font-size:11px;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.snap .acts{display:flex;gap:4px}
+
+/* ---------- overlays ---------- */
+.overlay{position:fixed;inset:0;z-index:60;background:rgba(26,23,17,.34);display:grid;place-items:center;padding:20px}
+.overlay[hidden]{display:none}
+.sheet{width:min(520px,100%);background:var(--card);border-radius:13px;box-shadow:var(--sh-2);border:1px solid var(--line-2);
+  padding:18px 20px 16px;animation:pop .18s var(--ease)}
+@keyframes pop{from{opacity:0;transform:translateY(6px) scale(.985)}to{opacity:1;transform:none}}
+.sheet h3{font-size:15.5px;font-weight:650}
+.sheet .sd{font-size:12.5px;color:var(--ink-3);margin-top:3px;line-height:1.6}
+.sheet .sbody{margin-top:14px}
+.sheet .sfoot{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
+.alert{display:flex;gap:8px;padding:9px 11px;border-radius:var(--r-sm);background:var(--warn-soft);
+  border:1px solid #EBD7B4;color:#6E4306;font-size:11.5px;line-height:1.6;margin-top:10px;align-items:flex-start}
+.alert svg{color:var(--warn);margin-top:2px}
+.pickscan{display:flex;align-items:center;gap:10px;padding:26px 0;justify-content:center;font-size:12.5px;color:var(--ink-3)}
+.spin{width:15px;height:15px;border:2px solid var(--line-2);border-top-color:var(--accent);border-radius:50%;animation:sp .7s linear infinite;display:inline-block}
+@keyframes sp{to{transform:rotate(360deg)}}
+.pick{display:flex;align-items:center;gap:11px;width:100%;text-align:left;padding:10px;border:1px solid var(--line);
+  border-radius:var(--r-sm);background:var(--panel);cursor:pointer;margin-bottom:6px;transition:border-color .12s,background .12s}
+.pick:hover{border-color:var(--accent);background:#FBFAFE}
+.pick .pinfo{min-width:0;flex:1}
+.pick b{display:block;font-size:12.5px;font-weight:600}
+.pick span{display:block;font-size:11px;color:var(--ink-3);font-family:var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+.menu{position:fixed;z-index:70;min-width:210px;background:var(--card);border:1px solid var(--line-2);border-radius:10px;
+  box-shadow:var(--sh-2);padding:5px}
+.menu[hidden]{display:none}
+.menu button{display:flex;align-items:center;gap:9px;width:100%;text-align:left;border:0;background:none;
+  padding:7px 9px;border-radius:6px;font-size:12.5px;color:var(--ink);cursor:pointer}
+.menu button:hover{background:rgba(23,25,28,.05)}
+.menu button span{margin-left:auto;font-size:10.5px;color:var(--ink-4)}
+.menu button.danger{color:var(--danger)}
+.menu .sep{height:1px;background:var(--line);margin:5px 6px}
+.pop{position:fixed;z-index:70;width:322px;background:var(--card);border:1px solid var(--line-2);border-radius:10px;
+  box-shadow:var(--sh-2);padding:11px 12px}
+.pop[hidden]{display:none}
+.pop h4{font-size:11.5px;letter-spacing:.05em;color:var(--ink-3);font-weight:600;margin-bottom:7px}
+.lg{display:flex;align-items:center;gap:9px;padding:6px 0;border-top:1px solid var(--line);font-size:12px;color:var(--ink-2)}
+.lg:first-of-type{border-top:0}
+.lg .sw{pointer-events:none}
+.lg .lgt{flex:0 0 auto;color:var(--ink);font-weight:500;min-width:56px}
+.lg .d{font-size:11px;color:var(--ink-3);text-align:right;flex:1}
+
+.toast{position:fixed;right:18px;bottom:18px;z-index:80;display:flex;align-items:center;gap:9px;
+  background:#1C1E22;color:#fff;padding:10px 14px;border-radius:9px;font-size:12.5px;box-shadow:var(--sh-2);
+  opacity:0;transform:translateY(8px);transition:opacity .18s var(--ease),transform .18s var(--ease);pointer-events:none;max-width:420px}
+.toast.on{opacity:1;transform:none}
+.toast .ic{color:#9DB0F2}
+.toast.warn .ic{color:#F2C878}
+
+/* ---------- responsive ---------- */
+@media (max-width:1180px){
+  .rail{flex-basis:184px;width:184px}
+  .thead,.row{grid-template-columns:minmax(0,1fr) 56px 62px 90px 90px 90px 132px 26px}
+  .cell-mem,.h-mem{display:none}
+  .observer>.pill{display:none}
+  .chip.right{margin-left:0}
+  .detail-grid{grid-template-columns:minmax(0,1fr) 290px;gap:16px;padding-left:12px}
+  .setgrid{gap:0 26px}
+}
+@media (max-width:980px){
+  .thead,.row{grid-template-columns:minmax(0,1fr) 78px 78px 78px 104px 28px}
+  .cell-proc,.h-proc,.cell-cpu,.h-cpu,.cell-mem,.h-mem{display:none}
+  .tstate{display:none}
+  .setgrid{grid-template-columns:minmax(0,1fr)}
+}
+@media (max-width:860px){
+  body{overflow:auto;overflow-x:hidden}
+  .shell{height:auto;min-height:100%}
+  .body{flex-direction:column}
+  .rail{width:auto;flex-basis:auto;flex-direction:row;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line);padding:8px 10px;gap:4px;scrollbar-width:none}
+  .rail::-webkit-scrollbar{display:none}
+  .nav{width:auto;flex:0 0 auto;padding:0 9px;gap:8px;font-size:13px}
+  .nav .ic{width:16px;height:16px}
+  .nav .n{display:none}
+  .rail-sep,.rail-foot{display:none}
+  .scroll{overflow:visible;padding:0 16px 40px}
+  .viewhead{flex-wrap:wrap;gap:10px;padding:16px 0 10px}
+  .vh-r{margin-left:0;width:100%}
+  .toolbar{position:static;flex-wrap:wrap}
+  .search{flex:1 1 220px;width:100%}
+  .chain{flex:1 1 100%;margin-left:0}
+  .observer .btn{margin-left:0}
+  .observer>.pill{display:none}
+  .thead{display:none}
+  .tablewrap{overflow:visible}
+  .row{display:flex;flex-wrap:wrap;align-items:center;gap:9px 18px;padding:11px 12px;min-height:0}
+  .cell-name{flex:1 1 100%;padding-right:0}
+  .cell-proc,.cell-cpu,.cell-mem,.cell-x{display:none}
+  .cell-sw{flex:0 0 auto;gap:6px}
+  .cell-sw::before{content:attr(data-l);font-size:11px;color:var(--ink-3);white-space:nowrap}
+  .cell-st{flex:1 0 auto;text-align:right;padding-left:0}
+  .detail-grid{grid-template-columns:minmax(0,1fr);padding:2px 10px 18px}
+  .app.open>.row{box-shadow:none;border-bottom:1px solid var(--line)}
+}
+@media (max-width:620px){
+  .topbar{height:auto;padding:10px 12px;flex-wrap:wrap;gap:8px}
+  .tactions{margin-left:0;width:100%}
+  .tactions .btn.ghost:not(.icon){display:none}
+  .btn.primary{flex:1;justify-content:center}
+  .bver{display:none}
+  .sheet{padding:15px}
+  .logrow{grid-template-columns:60px 50px minmax(0,1fr);gap:8px}
+  .ls{display:none}
+  .summary{gap:14px}
+  .sm-note{margin-left:0;width:100%}
+}
+@media (prefers-reduced-motion:reduce){
+  *{animation-duration:.001ms !important;transition-duration:.001ms !important}
+}
+</style>
+</head>
+<body>
+
+<svg class="sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M5 7.5a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v5a3 3 0 0 1-3 3H10l-5 3.5z"/></symbol>
+  <symbol id="i-browser" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17"/><path d="M12 3.5c2.9 2.6 2.9 14.4 0 17"/><path d="M12 3.5c-2.9 2.6-2.9 14.4 0 17"/></symbol>
+  <symbol id="i-code" viewBox="0 0 24 24"><path d="M9 8.2 5.2 12 9 15.8"/><path d="M15 8.2 18.8 12 15 15.8"/><path d="M13.2 6.4l-2.4 11.2"/></symbol>
+  <symbol id="i-doc" viewBox="0 0 24 24"><path d="M6.5 4.5h6.7L18 9.2V19.5h-11.5z"/><path d="M13.2 4.5v4.7H18"/><path d="M9 13h6M9 16h4"/></symbol>
+  <symbol id="i-media" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M10 8.8v6.4l5.4-3.2z"/></symbol>
+  <symbol id="i-game" viewBox="0 0 24 24"><rect x="3" y="7.5" width="18" height="9.5" rx="4.2"/><path d="M7.6 10.4v3M6.1 11.9h3"/><path d="M15.4 11.3h.01M17.6 13.1h.01"/></symbol>
+  <symbol id="i-system" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9h17M9 9v10.5"/></symbol>
+  <symbol id="i-tool" viewBox="0 0 24 24"><path d="M12 3.8l7.5 4.2v8L12 20.2 4.5 16V8z"/><path d="M12 12l7.5-4M12 12v8.2M12 12L4.5 8"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3.6l7 2.8v5.4c0 3.9-2.9 6.6-7 8.2-4.1-1.6-7-4.3-7-8.2V6.4z"/><path d="M9 12.1l2.1 2.1 4-4.3"/></symbol>
+  <symbol id="i-apps" viewBox="0 0 24 24"><rect x="4" y="4" width="6.4" height="6.4" rx="1.4"/><rect x="13.6" y="4" width="6.4" height="6.4" rx="1.4"/><rect x="4" y="13.6" width="6.4" height="6.4" rx="1.4"/><rect x="13.6" y="13.6" width="6.4" height="6.4" rx="1.4"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 3.6 20.6 8 12 12.4 3.4 8z"/><path d="M3.4 12.2 12 16.6l8.6-4.4"/><path d="M3.4 16.2 12 20.6l8.6-4.4"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.4"/><path d="M8.4 12.2l2.5 2.5 4.7-5"/></symbol>
+  <symbol id="i-log" viewBox="0 0 24 24"><path d="M5 7.2h14M5 12h14M5 16.8h8.5"/><path d="M18.4 16.8h.01"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 8.2h9.4M17.6 8.2h2.4M4 15.8h3.4M11.6 15.8h8.4"/><circle cx="15.4" cy="8.2" r="2.2"/><circle cx="9.4" cy="15.8" r="2.2"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.4"/><path d="M15.6 15.6 20 20"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4.6v4.2h-4.2"/></symbol>
+  <symbol id="i-cross" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.4"/><path d="M12 2.6v3M12 18.4v3M2.6 12h3M18.4 12h3"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 5.4v13.2M15 5.4v13.2"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><path d="M6 12h.01M12 12h.01M18 12h.01"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="M9.5 6.5 15 12l-5.5 5.5"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.6 12S6.3 6.4 12 6.4 21.4 12 21.4 12 17.7 17.6 12 17.6 2.6 12 2.6 12z"/><circle cx="12" cy="12" r="2.7"/></symbol>
+  <symbol id="i-screen" viewBox="0 0 24 24"><rect x="3.2" y="4.6" width="17.6" height="10.8" rx="1.6"/><path d="M9.2 19.4h5.6M12 15.4v4"/><path d="M4.2 20.4 19.8 3.6"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.6 7.2a1.8 1.8 0 0 1 1.8-1.8h4l1.8 2.2h7.4a1.8 1.8 0 0 1 1.8 1.8v7.8a1.8 1.8 0 0 1-1.8 1.8H5.4a1.8 1.8 0 0 1-1.8-1.8z"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8.2" cy="14.4" r="3.6"/><path d="M10.8 11.8 19 3.6M16 6.6l2 2M13.6 9l2 2"/></symbol>
+  <symbol id="i-service" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 3.6v2.6M12 17.8v2.6M3.6 12h2.6M17.8 12h2.6M6 6l1.9 1.9M16.1 16.1 18 18M18 6l-1.9 1.9M7.9 16.1 6 18"/></symbol>
+  <symbol id="i-port" viewBox="0 0 24 24"><rect x="3.6" y="8.4" width="16.8" height="7.2" rx="1.6"/><path d="M7.4 8.4v7.2M12 8.4v7.2M16.6 8.4v7.2"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8.4" r="3.6"/><path d="M4.8 20c.6-3.8 3.6-5.8 7.2-5.8s6.6 2 7.2 5.8"/></symbol>
+  <symbol id="i-rocket" viewBox="0 0 24 24"><path d="M13.6 4.4c3.4 0 6 2.6 6 6 0 0-3.6.4-6.6 3.4s-2.6 6.2-2.6 6.2-1.4-3.2-3.4-6.2c-2-3-3.4-3.4-3.4-3.4s2.4-2.4 6-3.4z"/><circle cx="14.6" cy="9.4" r="1.6"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4.6 21 19.4H3z"/><path d="M12 9.6v4.2M12 17h.01"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5.4v13.2M5.4 12h13.2"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.6 7.4h14.8M9.4 7.4V5.2h5.2v2.2M6.4 7.4l.8 11.2a1.6 1.6 0 0 0 1.6 1.5h6.4a1.6 1.6 0 0 0 1.6-1.5l.8-11.2"/></symbol>
+  <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3.8v7.6"/><path d="M17.6 6.8a7.4 7.4 0 1 1-11.2 0"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.4"/><path d="M12 11v5.2M12 8h.01"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4.6" y="10.4" width="14.8" height="9.2" rx="2"/><path d="M8.2 10.4V7.8a3.8 3.8 0 0 1 7.6 0v2.6"/></symbol>
+</svg>
+
+<div class="shell">
+  <header class="topbar">
+    <div class="brand">
+      <span class="mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3.6 4.8h16.8"/>
+          <path d="M5.8 4.8v12.1c0 1.4 1.1 2.5 2.5 2.5h.4c1.4 0 2.5-1.1 2.5-2.5V4.8"/>
+          <path d="M12.8 4.8v12.1c0 1.4 1.1 2.5 2.5 2.5h.4c1.4 0 2.5-1.1 2.5-2.5V4.8"/>
+        </svg>
+      </span>
+      <span class="bname">幕</span>
+      <span class="bver">Curtain 2.4.1</span>
+    </div>
+    <div class="tstate" id="tstate">
+      <span class="pill" id="pillAdmin"><i></i>管理员 · 已提权</span>
+      <span class="pill mono"><i></i><span id="ruleCount">—</span>&nbsp;条规则</span>
+    </div>
+    <div class="tactions">
+      <button class="btn ghost icon" data-act="refresh" title="刷新进程与窗口状态" aria-label="刷新">
+        <svg class="ic"><use href="#i-refresh"/></svg>
+      </button>
+      <button class="btn ghost" data-act="pause" id="pauseBtn" aria-pressed="false">
+        <svg class="ic sm"><use href="#i-pause"/></svg><span id="pauseLabel">暂停全部</span>
+      </button>
+      <button class="btn primary" data-act="pick">
+        <svg class="ic sm"><use href="#i-cross"/></svg><span>拾取窗口</span>
+      </button>
+      <button class="btn ghost icon" data-act="more" id="moreBtn" aria-label="更多操作" aria-haspopup="menu">
+        <svg class="ic"><use href="#i-more"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="pausebar" id="pausebar" hidden>
+    <svg class="ic sm"><use href="#i-pause"/></svg>
+    <span><b>全局已暂停</b>　规则仍然保存在注册表，被处理过的进程按原样暴露；恢复后立即重新生效。</span>
+    <button class="btn" data-act="resume">恢复全部</button>
+  </div>
+
+  <div class="body">
+    <nav class="rail" id="rail" aria-label="主导航"></nav>
+    <main class="main">
+      <div class="scroll" id="scroll">
+        <div id="view"></div>
+      </div>
+    </main>
+  </div>
+</div>
+
+<div class="overlay" id="overlay" hidden></div>
+<div class="menu" id="menu" hidden role="menu"></div>
+<div class="pop" id="pop" hidden></div>
+<div class="toast" id="toast" role="status" aria-live="polite"><svg class="ic sm"><use href="#i-check"/></svg><span></span></div>
+
+<script>
+(function(){
+"use strict";
+var BS = String.fromCharCode(92);
+function p(){ return Array.prototype.slice.call(arguments).join(BS); }
+var HTMLMAP = { "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" };
+function esc(s){ return String(s).replace(/[&<>"]/g, function(c){ return HTMLMAP[c]; }); }
+function ic(name, cls){ return '<svg class="ic ' + (cls||'') + '" aria-hidden="true"><use href="#i-' + name + '"/></svg>'; }
+function nth(n){ return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ","); }
+function pad2(n){ return (n < 10 ? '0' : '') + n; }
+
+var CAT = {
+  '通信'  : ['#3C57C4', '#E9EDFA', 'chat'],
+  '浏览器': ['#1F6E80', '#E3F0F2', 'browser'],
+  '开发'  : ['#66489A', '#F0EAF7', 'code'],
+  '办公'  : ['#8A6216', '#F7F0DD', 'doc'],
+  '媒体'  : ['#96435F', '#FAEBEF', 'media'],
+  '游戏'  : ['#2C6B4F', '#E6F1EA', 'game'],
+  '系统'  : ['#4E5560', '#ECEEF1', 'system'],
+  '工具'  : ['#8A5230', '#F8EEE4', 'tool'],
+  '安全'  : ['#8E3B3B', '#F8EAE9', 'shield']
+};
+var NO_WIN = {
+  'svchost.exe':1,'RuntimeBroker.exe':1,'conhost.exe':1,'dllhost.exe':1,'sihost.exe':1,
+  'taskhostw.exe':1,'spoolsv.exe':1,'fontdrvhost.exe':1,'audiodg.exe':1,'ctfmon.exe':1,
+  'SearchProtocolHost.exe':1,'MsMpEng.exe':1,'HipsTray.exe':1,'360tray.exe':1,'SecurityHealthSystray.exe':1
+};
+var TITLES = {
+  '通信': ['文件传输助手','项目群 · 12 人','陈工 · 私聊','2026 届就业群','周骏锋 · 私聊'],
+  '浏览器': ['新标签页','GitHub · Pull requests','掘金 - 前端社区','规则说明 - 幕','每日推荐'],
+  '开发': ['index.html — 工作区','main.ts — curtain','终端 — bash','模块 — x64dbg','规则表 · 设计稿'],
+  '办公': ['项目进度.xlsx','周报 · 第 49 周.docx','会议纪要.md','演示文稿.pptx','预算表.xlsx'],
+  '媒体': ['正在播放 · 夜航','素材库 — 剪辑工程','视频预览','播放列表','录音 12-04'],
+  '游戏': ['大厅','启动器','商店','对局结算','好友列表'],
+  '工具': ['偏好设置','传输列表','控制面板','设置',''],
+  '系统': [''],
+  '安全': ['安全中心','拦截记录']
+};
+
+var RAW = [
+ ['Google Chrome','chrome.exe','浏览器',18,'partial',4],
+ ['Microsoft Edge','msedge.exe','浏览器',14,'partial',3],
+ ['Mozilla Firefox','firefox.exe','浏览器',3,'hide'],
+ ['360 安全浏览器','360se.exe','浏览器',2,'none'],
+ ['QQ 浏览器','QQBrowser.exe','浏览器',2,'none'],
+ ['Brave','brave.exe','浏览器',1,'hide'],
+ ['微信','WeChat.exe','通信',6,'ok'],
+ ['企业微信','WXWork.exe','通信',3,'hide'],
+ ['QQ','QQ.exe','通信',4,'ok'],
+ ['TIM','TIM.exe','通信',1,'none'],
+ ['钉钉','DingTalk.exe','通信',4,'ok'],
+ ['飞书','Feishu.exe','通信',3,'none'],
+ ['Telegram','Telegram.exe','通信',1,'hide'],
+ ['Discord','Discord.exe','通信',4,'partial',1],
+ ['Slack','Slack.exe','通信',2,'none'],
+ ['腾讯会议','wemeetapp.exe','通信',3,'hide'],
+ ['Microsoft Teams','ms-teams.exe','通信',4,'none'],
+ ['Zoom','Zoom.exe','通信',3,'none'],
+ ['阿里旺旺','AliIM.exe','通信',1,'none'],
+ ['Visual Studio Code','Code.exe','开发',5,'ok'],
+ ['Cursor','Cursor.exe','开发',3,'ok'],
+ ['Windows Terminal','WindowsTerminal.exe','开发',2,'mid'],
+ ['PowerShell 7','pwsh.exe','开发',2,'ok'],
+ ['命令提示符','cmd.exe','开发',1,'hide'],
+ ['Git Bash','mintty.exe','开发',1,'none'],
+ ['Docker Desktop','Docker Desktop.exe','开发',3,'none'],
+ ['Navicat','navicat.exe','开发',1,'none'],
+ ['Xshell','Xshell.exe','开发',1,'hide'],
+ ['FinalShell','finalshell.exe','开发',1,'none'],
+ ['Burp Suite','javaw.exe','开发',1,'hide'],
+ ['IDA Pro','ida64.exe','开发',1,'mid'],
+ ['x64dbg','x64dbg.exe','开发',1,'mid'],
+ ['Wireshark','Wireshark.exe','开发',1,'none'],
+ ['Fiddler Classic','Fiddler.exe','开发',1,'none'],
+ ['Postman','Postman.exe','开发',3,'none'],
+ ['微信开发者工具','wechatdevtools.exe','开发',4,'mid'],
+ ['Android Studio','studio64.exe','开发',4,'none'],
+ ['IntelliJ IDEA','idea64.exe','开发',3,'none'],
+ ['PyCharm','pycharm64.exe','开发',1,'none'],
+ ['Sublime Text','sublime_text.exe','开发',2,'none'],
+ ['Notepad++','notepad++.exe','开发',1,'none'],
+ ['WebStorm','webstorm64.exe','开发',1,'none'],
+ ['HBuilderX','HBuilderX.exe','开发',1,'none'],
+ ['Node.js','node.exe','开发',3,'none'],
+ ['Python','python.exe','开发',2,'none'],
+ ['Git Credential Manager','git-credential-manager.exe','开发',1,'none'],
+ ['WPS Office','wps.exe','办公',4,'ok'],
+ ['Word','WINWORD.EXE','办公',2,'none'],
+ ['Excel','EXCEL.EXE','办公',2,'none'],
+ ['PowerPoint','POWERPNT.EXE','办公',1,'none'],
+ ['OneNote','ONENOTE.EXE','办公',1,'none'],
+ ['Obsidian','Obsidian.exe','办公',2,'ok'],
+ ['Notion','Notion.exe','办公',2,'none'],
+ ['Typora','Typora.exe','办公',1,'none'],
+ ['Adobe Acrobat','Acrobat.exe','办公',2,'none'],
+ ['福昕阅读器','FoxitPDFReader.exe','办公',1,'none'],
+ ['印象笔记','Evernote.exe','办公',1,'none'],
+ ['PotPlayer','PotPlayerMini64.exe','媒体',1,'none'],
+ ['网易云音乐','cloudmusic.exe','媒体',2,'hide'],
+ ['QQ 音乐','QQMusic.exe','媒体',1,'none'],
+ ['Spotify','Spotify.exe','媒体',3,'none'],
+ ['VLC','vlc.exe','媒体',1,'none'],
+ ['OBS Studio','obs64.exe','媒体',2,'none'],
+ ['剪映专业版','JianyingPro.exe','媒体',2,'none'],
+ ['Adobe Premiere','Adobe Premiere Pro.exe','媒体',4,'none'],
+ ['Photoshop','Photoshop.exe','媒体',3,'none'],
+ ['Audacity','audacity.exe','媒体',1,'none'],
+ ['格式工厂','FormatFactory.exe','媒体',1,'none'],
+ ['哔哩哔哩','bilibili.exe','媒体',2,'none'],
+ ['迅雷','Thunder.exe','媒体',2,'mid'],
+ ['爱奇艺','QyClient.exe','媒体',1,'none'],
+ ['Steam','steam.exe','游戏',5,'partial',2],
+ ['WeGame','wegame.exe','游戏',2,'none'],
+ ['Epic Games Launcher','EpicGamesLauncher.exe','游戏',4,'none'],
+ ['英雄联盟','LeagueClient.exe','游戏',6,'blocked'],
+ ['原神','GenshinImpact.exe','游戏',2,'blocked'],
+ ['Battle.net','Battle.net.exe','游戏',3,'none'],
+ ['Minecraft Launcher','MinecraftLauncher.exe','游戏',2,'none'],
+ ['网易 UU 加速器','uu.exe','游戏',1,'none'],
+ ['资源管理器','explorer.exe','系统',1,'ok'],
+ ['任务管理器','Taskmgr.exe','系统',1,'ok'],
+ ['搜索','SearchHost.exe','系统',1,'none'],
+ ['开始菜单','StartMenuExperienceHost.exe','系统',1,'none'],
+ ['运行时代理','RuntimeBroker.exe','系统',14,'none'],
+ ['服务宿主','svchost.exe','系统',22,'none'],
+ ['桌面窗口管理器','dwm.exe','系统',1,'none'],
+ ['锁屏应用','LockApp.exe','系统',1,'none'],
+ ['截图工具','SnippingTool.exe','系统',1,'none'],
+ ['设置','SystemSettings.exe','系统',1,'none'],
+ ['输入法框架','ctfmon.exe','系统',1,'none'],
+ ['控制台宿主','conhost.exe','系统',3,'none'],
+ ['COM 代理','dllhost.exe','系统',2,'none'],
+ ['Shell 基础设施','sihost.exe','系统',1,'none'],
+ ['任务计划宿主','taskhostw.exe','系统',1,'none'],
+ ['文本输入','TextInputHost.exe','系统',1,'none'],
+ ['Shell 体验','ShellExperienceHost.exe','系统',1,'none'],
+ ['小组件服务','WidgetService.exe','系统',1,'none'],
+ ['手机连接','PhoneExperienceHost.exe','系统',1,'none'],
+ ['搜索协议宿主','SearchProtocolHost.exe','系统',1,'none'],
+ ['Windows 安全中心','SecurityHealthSystray.exe','系统',1,'none'],
+ ['Defender 反恶意软件','MsMpEng.exe','安全',2,'blocked'],
+ ['打印机后台','spoolsv.exe','系统',1,'none'],
+ ['应用框架宿主','ApplicationFrameHost.exe','系统',1,'none'],
+ ['字体驱动宿主','fontdrvhost.exe','系统',2,'none'],
+ ['音频设备图','audiodg.exe','系统',1,'none'],
+ ['7-Zip','7zFM.exe','工具',1,'none'],
+ ['WinRAR','WinRAR.exe','工具',1,'none'],
+ ['Everything','Everything.exe','工具',1,'mid'],
+ ['火绒安全','HipsTray.exe','安全',2,'blocked'],
+ ['360 安全卫士','360tray.exe','安全',2,'blocked'],
+ ['向日葵','SunloginClient.exe','工具',2,'none'],
+ ['ToDesk','ToDesk.exe','工具',3,'ok'],
+ ['AnyDesk','AnyDesk.exe','工具',2,'none'],
+ ['百度网盘','BaiduNetdisk.exe','工具',3,'none'],
+ ['阿里云盘','aDrive.exe','工具',2,'none'],
+ ['坚果云','nutstore.exe','工具',1,'none'],
+ ['搜狗输入法','SogouImeBroker.exe','工具',1,'none'],
+ ['Microsoft PowerToys','PowerToys.exe','工具',3,'ok'],
+ ['AutoHotkey','AutoHotkeyU64.exe','工具',1,'hide'],
+ ['TranslucentTB','TranslucentTB.exe','工具',1,'none'],
+ ['VMware Workstation','vmware.exe','工具',2,'none'],
+ ['VirtualBox','VirtualBoxVM.exe','工具',2,'none'],
+ ['WSL','wsl.exe','工具',1,'none'],
+ ['Microsoft Store','WinStore.App.exe','工具',1,'none'],
+ ['Xbox Game Bar','GameBar.exe','工具',1,'none'],
+ ['Xbox 应用','XboxPcApp.exe','工具',1,'none'],
+ ['网易云游戏','NeteaseCloudGame.exe','游戏',1,'none']
+];
+
+var sum = 0, si = 0;
+for (var z = 0; z < RAW.length; z++){
+  sum += RAW[z][3];
+  if (RAW[z][1] === 'svchost.exe') si = z;
+}
+RAW[si][3] = Math.max(1, RAW[si][3] + (329 - sum));
+
+var apps = [];
+var pidSeq = 3412;
+for (var i = 0; i < RAW.length; i++){
+  var name = RAW[i][0], exe = RAW[i][1], cat = RAW[i][2], n = RAW[i][3], st = RAW[i][4] || 'none', prot = RAW[i][5] || 0;
+  var noWin = !!NO_WIN[exe];
+  var caps = { hide:false, taskbar:false, capture:false };
+  if (st === 'ok' || st === 'partial' || st === 'blocked' || st === 'pending'){ caps.hide = true; caps.taskbar = true; caps.capture = true; }
+  else if (st === 'hide'){ caps.hide = true; }
+  else if (st === 'mid'){ caps.hide = true; caps.taskbar = true; }
+  if (noWin){ caps.taskbar = false; caps.capture = false; }
+  if (st === 'blocked') prot = n;
+  var procs = [];
+  for (var k = 0; k < n; k++){
+    pidSeq += 4 + ((i * 37 + k * 17) % 96);
+    var isProt = k >= (n - prot);
+    var injected = false;
+    if (caps.hide && !isProt && st !== 'blocked' && st !== 'pending') injected = true;
+    var title = '';
+    if (!noWin){
+      var pool = TITLES[cat] || [''];
+      title = pool[(i + k) % pool.length];
+      if (!title) title = exe + ' · 主窗口';
+    } else { title = '（无窗口）'; }
+    procs.push({ pid: pidSeq, title: title,
+      integ: (exe === 'Taskmgr.exe' || exe === 'MsMpEng.exe' || exe === 'HipsTray.exe' || exe === '360tray.exe') ? '高' : (noWin ? '系统' : '中'),
+      protected: isProt, injected: injected });
+  }
+  var injCount = 0;
+  for (var q = 0; q < procs.length; q++) if (procs[q].injected) injCount++;
+  apps.push({
+    id: 'a' + i, name: name, exe: exe, cat: cat, n: n, procs: procs,
+    caps: caps, noWin: noWin, protected: prot, injected: injCount, winOk: true,
+    lastInj: (injCount ? (10 + (i % 9)) + ':' + pad2((i * 7) % 60) + ':' + pad2((i * 13) % 60) : '—'),
+    cpu: Math.round(((((i * 37) % 43) / 10) + 0.1) * 10) / 10, mem: 42 + ((i * 137) % 620) + n * 48
+  });
+}
+function byId(id){ for (var i = 0; i < apps.length; i++) if (apps[i].id === id) return apps[i]; return null; }
+
+var RULE_KIND = { '文件':'folder', '注册表':'key', '服务':'service', '端口':'port', '用户名':'user', '启动项':'rocket' };
+var rules = [
+  { id:'r1', kind:'文件', name:'注入模块', match:p('D:','Github','Curtain','bin','ctcore.dll'), effect:'从目录枚举中省略', on:true },
+  { id:'r2', kind:'文件', name:'临时工作目录', match:p('C:','Users','Lenovo','AppData','Local','Temp','~curtain'), effect:'目录整体隐藏', on:true },
+  { id:'r3', kind:'文件', name:'采集产物', match:p('D:','work','hidden') + BS + '*.db', effect:'通配匹配后跳过', on:false },
+  { id:'r4', kind:'注册表', name:'主配置键', match:p('HKEY_LOCAL_MACHINE','SOFTWARE','Curtain'), effect:'键枚举时省略', on:true },
+  { id:'r5', kind:'注册表', name:'COM 注册项', match:p('HKEY_CURRENT_USER','Software','Classes','CLSID') + BS + '{6F1A-…}', effect:'键枚举时省略', on:true },
+  { id:'r6', kind:'注册表', name:'自启值', match:p('HKCU','…','CurrentVersion','Run') + ' · CurtainGuard', effect:'值名不出现', on:true },
+  { id:'r7', kind:'服务', name:'控制台服务', match:'CurtainSvc', effect:'枚举时省略（当前未安装）', on:false },
+  { id:'r8', kind:'服务', name:'远程控制服务', match:'SunloginService', effect:'服务名省略', on:true },
+  { id:'r9', kind:'服务', name:'Defender 显示名', match:'WinDefend', effect:'仅隐藏显示名', on:false },
+  { id:'r10', kind:'端口', name:'本地调试端口', match:'127.0.0.1:27015', effect:'GetTcpTable 中省略', on:true },
+  { id:'r11', kind:'端口', name:'备用监听', match:'127.0.0.1:1717', effect:'GetTcpTable 中省略', on:true },
+  { id:'r12', kind:'端口', name:'SMB 端点', match:'0.0.0.0:445', effect:'端点省略', on:false },
+  { id:'r13', kind:'用户名', name:'会话账户', match:'curtain$', effect:'net user 枚举过滤', on:true },
+  { id:'r14', kind:'用户名', name:'服务账户', match:'svc_crt', effect:'枚举过滤', on:false },
+  { id:'r15', kind:'启动项', name:'守护启动项', match:'CurtainGuard', effect:'启动项页不显示', on:true },
+  { id:'r16', kind:'启动项', name:'聊天应用自启', match:'WeChat', effect:'启动项页不显示', on:true }
+];
+
+var CHECKS = [
+  ['观察者',  '任务管理器进程列表包含被隐藏 PID', '0 条', '0 条', 'ok', ''],
+  ['观察者',  'Alt-Tab 列表中包含被隐藏窗口', '0 个', '0 个', 'ok', ''],
+  ['观察者',  '任务管理器以高完整性运行且已注入', '已注入', '已注入', 'ok', ''],
+  ['观察者',  'explorer 重启后仍带注入', '是', '是', 'ok', ''],
+  ['进程查询','NtQuerySystemInformation 命中数', '0 条', '0 条', 'ok', ''],
+  ['进程查询','CreateToolhelp32Snapshot 命中数', '0 条', '0 条', 'ok', ''],
+  ['进程查询','性能计数器 Process(*) 命中数', '0 条', '0 条', 'ok', ''],
+  ['进程查询','CPU 时间扣除后偏差', '< 1.5%', '0.4%', 'ok', ''],
+  ['进程查询','WMI Win32_Process 命中数', '0 条', '2 条', 'fail', 'WMI 进程缓存未刷新，等待 60 秒或重启 WMI 服务后复测。'],
+  ['任务栏',  '任务栏按钮数（含被移出项）', '12', '12', 'ok', ''],
+  ['任务栏',  'Alt-Tab 缩略图缓存条目', '0 条', '1 条', 'fail', 'explorer 缩略图缓存残留，重启 explorer 后消失；不影响实际枚举结果。'],
+  ['任务栏',  '窗口仍可被 FindWindow 找到', '是', '是', 'ok', ''],
+  ['任务栏',  '窗口可正常还原与激活', '是', '是', 'ok', ''],
+  ['防截屏',  'SetWindowDisplayAffinity 返回', '成功', '成功', 'ok', ''],
+  ['防截屏',  'DXGI 桌面复制中的窗口区域', '空白', '空白', 'ok', ''],
+  ['防截屏',  'PrintWindow 捕获结果', '空白', '空白', 'ok', ''],
+  ['防截屏',  'OBS 窗口捕获源中出现', '未出现', '未出现', 'ok', ''],
+  ['防截屏',  '窗口在普通截图中出现', '是', '是', 'ok', ''],
+  ['提权',    '当前进程令牌完整性', '高', '高', 'ok', ''],
+  ['提权',    'UAC 文件/注册表虚拟化', '关闭', '关闭', 'ok', ''],
+  ['注入',    'ctcore.dll 已加载模块数', '34', '34', 'ok', ''],
+  ['注入',    '受保护进程注入尝试', '拒绝', '拒绝', 'ok', ''],
+  ['注入',    '注入超时（单进程 2 秒）', '0 次', '0 次', 'ok', ''],
+  ['注入',    'Chrome 渲染进程注入', '18', '14', 'fail', '4 个渲染进程带沙箱，属已知边界；隐藏对整表仍成立，但该实例会暴露。'],
+  ['规则',    'HKCU 规则键存在', '是', '是', 'ok', ''],
+  ['规则',    '规则条数与内存一致', '41 条', '41 条', 'ok', ''],
+  ['规则',    '重启后规则自动恢复', '通过', '—', 'skip', '需重启验证，当前会话不重复执行。'],
+  ['规则',    '删除规则后状态回滚', '是', '是', 'ok', ''],
+  ['非进程',  '端口 27015 在 GetTcpTable 中', '不存在', '不存在', 'ok', ''],
+  ['非进程',  'net user 枚举不含 curtain$', '不含', '不含', 'ok', ''],
+  ['非进程',  '服务枚举不含 CurtainSvc', '是', '是', 'ok', ''],
+  ['非进程',  '文件枚举屏蔽 ctcore.dll', '是', '—', 'skip', '该规则需重启资源管理器后生效。']
+];
+
+var LOGS = [
+  ['12:04:31','ok','注入了 4 个进程 · chrome.exe','inject'],
+  ['12:04:29','warn','chrome.exe 4 个渲染进程受保护，已跳过','inject'],
+  ['12:04:28','info','读取规则：HKCU 共 41 条','rules'],
+  ['12:03:58','ok','已还原窗口样式 · 网易云音乐','restore'],
+  ['12:03:57','info','暂停全部：保留规则，撤销 34 次注入','engine'],
+  ['12:02:11','ok','拾取窗口成功 · PID 19088 · 微信','pick'],
+  ['11:59:40','err','注入超时 · ToDesk.exe PID 23116（2s）','inject'],
+  ['11:59:12','ok','SetWindowDisplayAffinity(17) · VS Code 主窗口','capture'],
+  ['11:58:03','info','注册表写入 Rules · WeChat.exe','rules'],
+  ['11:57:22','warn','任务管理器未处理，隐藏将在其进程页暴露','observer'],
+  ['11:57:21','ok','观察者处理完成 · explorer.exe','observer'],
+  ['11:56:44','info','控制台以高完整性启动','boot'],
+  ['11:52:10','ok','自检完成 · 27 通过 / 3 失败 / 2 跳过','check'],
+  ['11:51:02','err','MsMpEng.exe 拒绝注入（受保护进程）','inject'],
+  ['11:48:37','ok','服务枚举屏蔽 · SunloginService','rules'],
+  ['11:44:19','info','场景快照「演示勿扰」已应用','snapshot'],
+  ['11:40:05','ok','端口 27015 已从 GetTcpTable 隐藏','rules'],
+  ['11:36:52','warn','规则 3 条与实际不一致，已重新加载','rules'],
+  ['11:31:14','ok','卸载注入完成，规则保留（34 条）','engine'],
+  ['11:28:40','info','托盘模式：关闭窗口时最小化','ui'],
+  ['11:20:33','ok','Alt-Tab 列表刷新 · 已移除 7 个窗口','engine'],
+  ['11:12:08','info','热键注册 Ctrl+Alt+P / Ctrl+Alt+Space','ui'],
+  ['11:02:55','err','注册表写入被拒绝（键被占用），已重试 1 次','rules'],
+  ['10:58:17','ok','CPU 计数器扣除生效 · 偏差 0.4%','engine'],
+  ['10:44:02','info','非进程规则同步 16 条','rules'],
+  ['10:30:41','ok','注入器加载 · ctcore.dll v2.4.1','inject'],
+  ['10:22:19','warn','检测到 explorer 重启，重新处理观察者','observer'],
+  ['10:15:06','ok','全局还原完成，41 条规则保留','engine'],
+  ['09:58:33','info','应用列表刷新 · 127 应用 / 329 进程','ui'],
+  ['09:12:44','ok','场景快照「工作」已保存','snapshot']
+];
+
+var S = {
+  view: 'apps',
+  q: '',
+  filter: 'all',
+  sort: 'attention',
+  open: { 'a0': true },
+  paused: false,
+  composer: false,
+  recording: -1,
+  logLevel: 'all',
+  ruleKind: '全部',
+  checking: false,
+  set: { autostart:true, restoreOnExit:true, tray:true, trayClose:true, autoUpdate:false }
+};
+
+var VIEWS = [
+  { id:'apps', label:'应用', icon:'apps', count:function(){ return apps.length; } },
+  { id:'rules', label:'规则', icon:'layers', count:function(){ return rules.length; } },
+  { id:'checks', label:'自检', icon:'check', count:function(){ return CHECKS.length; } },
+  { id:'logs', label:'活动', icon:'log', count:function(){ return LOGS.length; } },
+  { id:'settings', label:'设置', icon:'sliders', count:function(){ return 0; } }
+];
+
+function evaluate(a, ignorePause){
+  var r = {};
+  var caps = ['hide','taskbar','capture'];
+  var on = 0;
+  for (var i = 0; i < caps.length; i++){
+    var c = caps[i];
+    if (!a.caps[c]){ r[c] = 'off'; continue; }
+    if (c !== 'hide' && a.noWin){ r[c] = 'na'; continue; }
+    if (S.paused && !ignorePause){ r[c] = 'paused'; on++; continue; }
+    on++;
+    if (c === 'hide'){
+      if (a.injected >= a.n) r[c] = 'ok';
+      else if (a.injected > 0) r[c] = 'partial';
+      else if (a.protected >= a.n) r[c] = 'blocked';
+      else r[c] = 'pending';
+    } else {
+      r[c] = a.winOk ? 'ok' : 'pending';
+    }
+  }
+  r.on = on;
+  r.status = overall(a, r);
+  return r;
+}
+function overall(a, r){
+  if (!r.on) return 'none';
+  if (S.paused) return 'paused';
+  if (a.caps.hide && r.hide === 'blocked') return 'blocked';
+  var ok = 0, partial = 0, pending = 0, blocked = 0;
+  var caps = ['hide','taskbar','capture'];
+  for (var i = 0; i < caps.length; i++){
+    var s = r[caps[i]];
+    if (s === 'ok') ok++;
+    else if (s === 'partial') partial++;
+    else if (s === 'pending') pending++;
+    else if (s === 'blocked') blocked++;
+  }
+  if (ok === r.on) return 'ok';
+  if (partial > 0) return 'partial';
+  if (pending > 0 && ok === 0) return 'pending';
+  if (blocked > 0 && ok === 0) return 'blocked';
+  return 'partial';
+}
+var ST = {
+  none:    ['未设规则','off'],
+  ok:      ['已生效','ok'],
+  partial: ['部分生效','pend'],
+  pending: ['待注入','pend'],
+  blocked: ['做不了','block'],
+  paused:  ['已暂停','paused']
+};
+function statusText(a, r){
+  var s = ST[r.status][0];
+  if (r.status === 'partial' && a.caps.hide) s = '部分生效 ' + a.injected + '/' + a.n;
+  return s;
+}
+function statusCell(a, r){
+  var t = ST[r.status];
+  return '<div class="st ' + t[1] + '"><i></i><span class="t">' + statusText(a, r) + '</span></div>';
+}
+
+function tileOf(a){
+  var c = CAT[a.cat] || CAT['系统'];
+  return '<span class="tile" style="background:' + c[1] + ';color:' + c[0] + '">' + ic(c[2]) + '</span>';
+}
+function metaLine(a, r){
+  var out = '<span class="exe">' + esc(a.exe) + '</span>';
+  if (a.protected) out += '<span class="dot">·</span>受保护 ' + a.protected;
+  if (a.caps.hide && r.hide === 'ok') out += '<span class="cut">CPU 已扣减</span>';
+  return out;
+}
+
+function matchFilter(a){
+  if (S.filter === 'all') return true;
+  var s = evaluate(a, true).status;
+  if (S.filter === 'ok') return s === 'ok';
+  if (S.filter === 'pending') return s === 'pending' || s === 'partial';
+  if (S.filter === 'blocked') return s === 'blocked';
+  if (S.filter === 'none') return s === 'none';
+  return true;
+}
+function filtered(){
+  var q = S.q.trim().toLowerCase();
+  var out = apps.filter(function(a){
+    if (!matchFilter(a)) return false;
+    if (!q) return true;
+    if (a.name.toLowerCase().indexOf(q) >= 0) return true;
+    if (a.exe.toLowerCase().indexOf(q) >= 0) return true;
+    if (a.cat.toLowerCase().indexOf(q) >= 0) return true;
+    for (var i = 0; i < a.procs.length; i++){
+      if (String(a.procs[i].pid).indexOf(q) >= 0) return true;
+      if (a.procs[i].title.toLowerCase().indexOf(q) >= 0) return true;
+    }
+    return false;
+  });
+  var order = { blocked:0, pending:1, partial:2, ok:3, paused:4, none:5 };
+  if (S.sort === 'name') out.sort(function(x,y){ return x.name.localeCompare(y.name, 'zh-Hans-CN'); });
+  else if (S.sort === 'cpu') out.sort(function(x,y){ return y.cpu - x.cpu; });
+  else if (S.sort === 'procs') out.sort(function(x,y){ return y.n - x.n; });
+  else out.sort(function(x,y){
+    var d = order[evaluate(x, true).status] - order[evaluate(y, true).status];
+    return d || x.name.localeCompare(y.name, 'zh-Hans-CN');
+  });
+  return out;
+}
+function counts(){
+  var c = { all: apps.length, ok:0, pending:0, blocked:0, none:0 };
+  apps.forEach(function(a){
+    var s = evaluate(a, true).status;
+    if (s === 'ok') c.ok++;
+    else if (s === 'blocked') c.blocked++;
+    else if (s === 'none') c.none++;
+    else if (s === 'pending' || s === 'partial') c.pending++;
+  });
+  return c;
+}
+function totalRules(){
+  var n = 0;
+  apps.forEach(function(a){ if (a.caps.hide) n++; if (a.caps.taskbar) n++; if (a.caps.capture) n++; });
+  return n;
+}
+function observerState(){
+  var ex = null, tm = null;
+  apps.forEach(function(a){ if (a.exe === 'explorer.exe') ex = a; if (a.exe === 'Taskmgr.exe') tm = a; });
+  var doneEx = !!(ex && ex.caps.hide && ex.injected >= ex.n);
+  var doneTm = !!(tm && tm.caps.hide && tm.injected >= tm.n);
+  return { ex: ex, tm: tm, done: doneEx && doneTm };
+}
+function observerStrip(){
+  var o = observerState();
+  var total = apps.filter(function(a){ return a.caps.hide && evaluate(a, true).status !== 'ok'; }).length;
+  var cls = function(ok){ return 'node' + (ok ? '' : ' miss'); };
+  var h = '<section class="observer">';
+  h += '<div class="ob-lead"><span class="lic">' + ic('eye') + '</span><div><b>隐藏依赖观察者</b><span>改的是查询结果，看的人得先被处理</span></div></div>';
+  h += '<div class="chain">';
+  h += '<span class="node"><i></i>控制台 · 已提权</span><span class="link"></span>';
+  h += '<span class="' + cls(o.done) + '"><i></i>任务管理器 ' + (o.done ? '已处理' : '未处理') + '</span><span class="link"></span>';
+  h += '<span class="' + cls(o.done) + '"><i></i>explorer ' + (o.done ? '已处理' : '未处理') + '</span><span class="link"></span>';
+  h += '<span class="node target"><i></i>' + total + ' 个应用待生效</span>';
+  h += '</div>';
+  if (!o.done) h += '<button class="btn sm" data-act="fixObs">' + ic('lock','sm') + '处理观察者</button>';
+  else h += '<span class="pill" style="margin-left:auto"><i></i>前置条件成立</span>';
+  h += '</section>';
+  return h;
+}
+function swCell(a, cap, state){
+  var shortLabel = cap === 'hide' ? '隐藏' : cap === 'taskbar' ? '任务栏' : '截屏';
+  if (cap !== 'hide' && a.noWin) return '<div class="cell-sw na" data-l="' + shortLabel + '" title="没有可见窗口，此能力不适用"><span>—</span></div>';
+  var checked = a.caps[cap] ? 'true' : 'false';
+  var ds = a.caps[cap] ? state : 'off';
+  if (ds === 'na') ds = 'off';
+  var label = cap === 'hide' ? '隐藏进程' : cap === 'taskbar' ? '移出任务栏' : '防截屏';
+  var txt = { off:'关闭', ok:'已生效', partial:'部分生效', pending:'待注入', blocked:'做不了', paused:'已暂停' }[ds] || '关闭';
+  return '<div class="cell-sw" data-l="' + shortLabel + '"><button class="sw" role="switch" aria-checked="' + checked + '" data-state="' + ds + '"'
+    + ' data-act="toggle" data-id="' + a.id + '" data-cap="' + cap + '"'
+    + ' title="' + label + '：' + txt + '" aria-label="' + label + '"'
+    + (S.paused ? ' disabled' : '') + '></button></div>';
+}
+function rowHTML(a){
+  var r = evaluate(a);
+  var open = !!S.open[a.id];
+  var h = '<div class="app' + (open ? ' open' : '') + '" data-row="' + a.id + '">';
+  h += '<div class="row" data-act="expand" data-id="' + a.id + '" tabindex="0" aria-expanded="' + (open ? 'true' : 'false') + '">';
+  h += '<div class="cell-name">' + tileOf(a) + '<div class="nm"><div class="nm1">' + esc(a.name)
+    + (a.exe === 'explorer.exe' || a.exe === 'Taskmgr.exe' ? '<span class="badge">观察者</span>' : '')
+    + '</div><div class="nm2">' + metaLine(a, r) + '</div></div></div>';
+  h += '<div class="cell-proc">' + a.n + '</div>';
+  h += '<div class="cell-cpu">' + (a.noWin ? '—' : a.cpu.toFixed(1) + '%') + '</div>';
+  h += '<div class="cell-mem">' + (a.noWin ? '—' : nth(a.mem) + ' MB') + '</div>';
+  h += swCell(a, 'hide', r.hide);
+  h += swCell(a, 'taskbar', r.taskbar);
+  h += swCell(a, 'capture', r.capture);
+  h += '<div class="cell-st">' + statusCell(a, r) + '</div>';
+  h += '<div class="cell-x"><svg class="ic sm chev" aria-hidden="true"><use href="#i-chev"/></svg></div>';
+  h += '</div>';
+  h += '<div class="detail"><div class="inner">' + (open ? detailHTML(a) : '') + '</div></div>';
+  h += '</div>';
+  return h;
+}
+function detailHTML(a){
+  var r = evaluate(a);
+  var h = '<div class="detail-grid"><div class="d-left">';
+  h += '<table class="procs"><colgroup><col style="width:66px"><col><col style="width:54px"><col style="width:70px"><col style="width:52px"></colgroup>';
+  h += '<thead><tr><th>PID</th><th>窗口标题</th><th>完整性</th><th>注入</th><th></th></tr></thead><tbody>';
+  for (var i = 0; i < a.procs.length; i++){
+    var pr = a.procs[i];
+    var inj = pr.protected ? '<span class="mini bad">受保护</span>' : pr.injected ? '<span class="mini ok">已注入</span>' : '<span class="mini wait">待注入</span>';
+    h += '<tr><td class="pid">' + pr.pid + '</td><td class="ttl" title="' + esc(pr.title) + '">' + esc(pr.title) + '</td>';
+    h += '<td>' + pr.integ + '</td><td>' + inj + '</td>';
+    h += '<td class="act">' + (pr.protected ? '' : '<button class="link" data-act="retry" data-id="' + a.id + '" data-pid="' + pr.pid + '">重试</button>') + '</td></tr>';
+  }
+  h += '</tbody></table>';
+  if (a.noWin) h += '<div class="proc-more">该应用没有可见窗口：任务栏与防截屏两项不适用。</div>';
+  h += '</div><div class="d-right">' + judgeHTML(a, r) + '</div></div>';
+  return h;
+}
+function judgeHTML(a, r){
+  var hasRule = a.caps.hide || a.caps.taskbar || a.caps.capture;
+  var noEffect = !!a.caps.hide && a.injected < a.n;
+  var cantDo = !!a.caps.hide && a.protected > 0;
+  var ev1 = hasRule ? ('已写入 ' + (a.caps.hide + a.caps.taskbar + a.caps.capture) + ' 条规则') : '注册表里没有该应用的规则';
+  var ev2 = a.caps.hide ? ('已注入 ' + a.injected + ' / ' + a.n + ' 个进程') : '窗口样式已下发到主窗口';
+  var ev3 = a.protected ? (a.protected + ' 个进程受保护，注入被拒绝') : (a.noWin ? '无可见窗口，窗口类能力不适用' : '全部进程均可注入');
+  var h = '<aside class="side"><div class="side-head"><h4>生效判定</h4><span>' + (a.caps.hide + a.caps.taskbar + a.caps.capture) + ' 条</span></div>';
+  h += cause(!hasRule, '没规则', ev1);
+  h += cause(noEffect, '没生效', ev2);
+  h += cause(cantDo, '做不到', ev3);
+  h += '<div class="kv"><span class="k">规则键</span><code>' + esc(p('HKCU','Software','Curtain','Rules', a.exe)) + '</code></div>';
+  h += '<div class="kv"><span class="k">最近注入</span><code>' + a.lastInj + ' · ctcore.dll</code></div>';
+  h += '<div class="kv"><span class="k">进程号</span><code>' + a.procs[0].pid + ' · 句柄 0x' + (1000 + a.n * 37).toString(16).toUpperCase() + '</code></div>';
+  h += '</aside>';
+  return h;
+}
+function cause(hit, label, ev){
+  return '<div class="cause" data-hit="' + (hit ? '1' : '0') + '"><span class="pm">' + (hit ? '!' : '·') + '</span><div><b>' + label + '</b><span>' + esc(ev) + '</span></div></div>';
+}
+function chip(label, n, key){
+  return '<button class="chip" data-act="chip" data-f="' + key + '" aria-pressed="' + (S.filter === key ? 'true' : 'false') + '">' + label + '<b>' + n + '</b></button>';
+}
+function opt(v, label){ return '<option value="' + v + '"' + (S.sort === v ? ' selected' : '') + '>' + label + '</option>'; }
+function appsView(){
+  var c = counts();
+  var list = filtered();
+  var h = '<div class="viewhead"><div class="vh-l"><h1>应用</h1><div class="vh-sub">'
+    + '<b>' + apps.length + '</b> 个应用 · <b>' + apps.reduce(function(s,a){ return s + a.n; }, 0) + '</b> 个进程 · <b>'
+    + totalRules() + '</b> 条能力规则</div></div>'
+    + '<div class="vh-r"><button class="btn ghost sm" data-act="legend">' + ic('info','sm') + '状态图例</button>'
+    + '<select class="sort" data-act="sort" aria-label="排序方式">'
+    + opt('attention','异常优先') + opt('name','按名称') + opt('cpu','按 CPU') + opt('procs','按进程数')
+    + '</select></div></div>';
+  h += observerStrip();
+  h += '<div class="toolbar">';
+  h += '<label class="search"><svg class="ic si"><use href="#i-search"/></svg>'
+    + '<input id="q" type="search" placeholder="搜索进程名、窗口标题、PID" value="' + esc(S.q) + '" autocomplete="off">'
+    + '<kbd>/</kbd></label>';
+  h += '<div class="chips">' + chip('全部', c.all, 'all') + chip('已生效', c.ok, 'ok') + chip('待生效', c.pending, 'pending')
+    + chip('做不了', c.blocked, 'blocked') + chip('未设规则', c.none, 'none') + '</div>';
+  h += '</div>';
+  h += '<div class="tablewrap"><div class="thead"><div class="h-name">应用</div><div class="h-proc">进程</div><div class="h-cpu">CPU</div><div class="h-mem">内存</div><div class="h-hide">隐藏进程</div><div class="h-task">移出任务栏</div><div class="h-cap">防截屏</div><div class="h-st">状态</div><div></div></div>';
+  if (!list.length){
+    h += '<div class="empty"><div class="eic">' + ic('search') + '</div><b>没有匹配的应用</b>'
+      + '<span>试试 "chrome"、"微信" 或一个 PID，也可以清空筛选。</span>'
+      + '<button class="btn" data-act="clearq">清空搜索与筛选</button></div>';
+  } else {
+    for (var i = 0; i < list.length; i++) h += rowHTML(list[i]);
+  }
+  h += '</div>';
+  h += '<div class="listfoot"><span>显示 ' + list.length + ' / ' + apps.length + ' 个应用</span>'
+    + '<span>·</span><span>规则保存在 HKCU，重启后仍在</span>'
+    + '<button class="btn ghost sm" data-act="collapseAll">全部收起</button>'
+    + '<button class="btn ghost sm" data-act="expandVisible">展开前 6 个</button>'
+    + '<button class="btn ghost sm" data-act="refresh">' + ic('refresh','sm') + '刷新</button></div>';
+  return h;
+}
+
+function composerHTML(){
+  var h = '<div class="composer" id="composer">';
+  h += '<select id="cKind">' + ['文件','注册表','服务','端口','用户名','启动项'].map(function(k){
+    return '<option' + (S.composerKind === k ? ' selected' : '') + '>' + k + '</option>';
+  }).join('') + '</select>';
+  h += '<input id="cName" placeholder="规则名称" style="width:120px">';
+  h += '<input id="cMatch" class="k2" placeholder="匹配对象" style="flex:1;min-width:200px">';
+  h += '<input id="cEffect" placeholder="作用说明" style="width:150px">';
+  h += '<span class="sp"></span><button class="btn sm ghost" data-act="cCancel">取消</button><button class="btn sm primary" data-act="cSave">保存</button>';
+  h += '</div>';
+  return h;
+}
+function rulesView(){
+  var kinds = ['全部','文件','注册表','服务','端口','用户名','启动项'];
+  var h = '<div class="viewhead"><div class="vh-l"><h1>规则</h1><div class="vh-sub">非进程类规则 · 文件、注册表、服务、端口、用户名、启动项 · 共 <b>' + rules.length + '</b> 条</div></div>';
+  h += '<div class="vh-r"><button class="btn primary sm" data-act="composer">' + ic('plus','sm') + '新增规则</button></div></div>';
+  h += '<div class="toolbar"><div class="chips">';
+  kinds.forEach(function(k){
+    var n = k === '全部' ? rules.length : rules.filter(function(r){ return r.kind === k; }).length;
+    h += '<button class="chip" data-act="rk" data-k="' + k + '" aria-pressed="' + (S.ruleKind === k ? 'true' : 'false') + '">' + k + '<b>' + n + '</b></button>';
+  });
+  h += '</div><span style="margin-left:auto;font-size:11.5px;color:var(--ink-3)">规则写入注册表，重启后自动恢复</span></div>';
+  if (S.composer) h += composerHTML();
+  var list = rules.filter(function(r){ return S.ruleKind === '全部' || r.kind === S.ruleKind; });
+  h += '<table class="rtable"><colgroup><col style="width:92px"><col><col style="width:200px"><col style="width:78px"><col style="width:64px"></colgroup><thead><tr><th>类型</th><th>规则</th><th>作用</th><th style="text-align:center">启用</th><th></th></tr></thead><tbody>';
+  for (var i = 0; i < list.length; i++){
+    var r = list[i];
+    h += '<tr><td><span class="kind">' + ic(RULE_KIND[r.kind] || 'doc') + r.kind + '</span></td>';
+    h += '<td><div class="rname">' + esc(r.name) + '</div><div class="rmatch">' + esc(r.match) + '</div></td>';
+    h += '<td>' + esc(r.effect) + '</td>';
+    h += '<td class="c"><button class="sw" role="switch" aria-checked="' + (r.on ? 'true' : 'false') + '" data-act="rtoggle" data-id="' + r.id + '" title="' + (r.on ? '已启用' : '未启用') + '" aria-label="启用规则"></button></td>';
+    h += '<td class="r"><button class="link" data-act="rdel" data-id="' + r.id + '">删除</button></td></tr>';
+  }
+  h += '</tbody></table>';
+  h += '<div class="listfoot"><span>这些规则不依赖进程注入，卸载后依然保留</span></div>';
+  return h;
+}
+
+function checksView(){
+  var ok = 0, fail = 0, skip = 0;
+  CHECKS.forEach(function(c){ if (c[4] === 'ok') ok++; else if (c[4] === 'fail') fail++; else skip++; });
+  var h = '<div class="viewhead"><div class="vh-l"><h1>自检</h1><div class="vh-sub">预期 vs 实测 · 判据直接对照，失败项给出修复方向</div></div>';
+  h += '<div class="vh-r"><button class="btn primary sm" data-act="runcheck">' + ic('refresh','sm') + '运行自检</button></div></div>';
+  h += '<div class="summary">';
+  h += '<div class="sm-item ok"><b>' + ok + '</b><span>通过</span></div>';
+  h += '<div class="sm-item fail"><b>' + fail + '</b><span>失败</span></div>';
+  h += '<div class="sm-item skip"><b>' + skip + '</b><span>跳过</span></div>';
+  h += '<div class="sm-note"><span style="font-size:11.5px;color:var(--ink-3)">上次运行 12:04:31 · 耗时 1.8s</span>'
+    + (S.checking ? '<span class="spin"></span>' : '<span class="tag ok">完成</span>') + '</div></div>';
+  h += '<table class="ctable"><colgroup><col><col style="width:132px"><col style="width:160px"><col style="width:86px"></colgroup><thead><tr><th>判据</th><th>预期</th><th>实测</th><th>结论</th></tr></thead><tbody>';
+  var grp = '';
+  CHECKS.forEach(function(c){
+    if (c[0] !== grp){ grp = c[0]; h += '<tr class="grp"><td colspan="4">' + grp + '</td></tr>'; }
+    var v = c[4];
+    var label = v === 'ok' ? '通过' : v === 'fail' ? '失败' : '跳过';
+    var ico = v === 'ok' ? '✓' : v === 'fail' ? '✕' : '—';
+    h += '<tr><td class="crit">' + esc(c[1]) + (c[5] ? '<span class="hintline">' + esc(c[5]) + '</span>' : '') + '</td>';
+    h += '<td><code>' + esc(c[2]) + '</code></td><td><code>' + esc(c[3]) + '</code></td>';
+    h += '<td><span class="verdict ' + v + '">' + ico + ' ' + label + '</span></td></tr>';
+  });
+  h += '</tbody></table>';
+  h += '<div class="listfoot"><span>自检只读取查询结果，不会改变规则或注入状态</span></div>';
+  return h;
+}
+
+function logsView(){
+  var levels = { all:'全部', ok:'成功', info:'信息', warn:'警告', err:'错误' };
+  var list = LOGS.filter(function(l){ return S.logLevel === 'all' || l[1] === S.logLevel; });
+  var h = '<div class="viewhead"><div class="vh-l"><h1>活动</h1><div class="vh-sub">注入、规则、观察者与还原动作 · 最近 ' + LOGS.length + ' 条</div></div>';
+  h += '<div class="vh-r"><button class="btn ghost sm" data-act="clearlog">' + ic('trash','sm') + '清空日志</button></div></div>';
+  h += '<div class="toolbar"><div class="chips">';
+  Object.keys(levels).forEach(function(k){
+    h += '<button class="chip" data-act="lf" data-l="' + k + '" aria-pressed="' + (S.logLevel === k ? 'true' : 'false') + '">' + levels[k] + '</button>';
+  });
+  h += '</div></div>';
+  h += '<div class="loglist">';
+  for (var i = 0; i < list.length; i++){
+    var l = list[i];
+    var lv = { ok:'成功', info:'信息', warn:'警告', err:'错误' }[l[1]];
+    h += '<div class="logrow"><span class="lt">' + l[0] + '</span><span class="lv ' + l[1] + '">' + lv + '</span>'
+      + '<span class="lm">' + esc(l[2]) + '</span><span class="ls">' + l[3] + '</span></div>';
+  }
+  if (!list.length) h += '<div class="empty"><div class="eic">' + ic('log') + '</div><b>这个级别下没有记录</b><span>切换到「全部」查看完整活动。</span></div>';
+  h += '</div>';
+  return h;
+}
+
+function srow(title, desc, right){
+  return '<div class="srow"><div><b>' + title + '</b><span>' + desc + '</span></div>' + right + '</div>';
+}
+function sw(key){
+  return '<button class="sw" role="switch" aria-checked="' + (S.set[key] ? 'true' : 'false') + '" data-act="set" data-key="' + key + '" aria-label="' + key + '"></button>';
+}
+function hkrow(i, title, desc, keys){
+  var rec = S.recording === i;
+  var h = '<div class="srow"><div><b>' + title + '</b><span>' + desc + '</span></div>';
+  h += '<button class="keys' + (rec ? ' rec' : '') + '" data-act="hotkey" data-i="' + i + '">';
+  if (rec) h += '<span class="keycap" style="min-width:86px">按下组合键…</span>';
+  else keys.forEach(function(k){ h += '<span class="keycap">' + k + '</span>'; });
+  h += '</button></div>';
+  return h;
+}
+function snap(name, time, meta){
+  return '<div class="snap"><span class="dot"></span><div class="sn"><b>' + name + '</b><span>' + time + ' · ' + meta + '</span></div>'
+    + '<div class="acts"><button class="btn ghost sm" data-act="snapapply" data-n="' + name + '">应用</button>'
+    + '<button class="btn ghost sm" data-act="snapdel" data-n="' + name + '">' + ic('trash','sm') + '</button></div></div>';
+}
+function vline(k, v){ return '<div class="vline"><span>' + k + '</span><code>' + v + '</code></div>'; }
+function settingsView(){
+  var h = '<div class="viewhead"><div class="vh-l"><h1>设置</h1><div class="vh-sub">热键、托盘、场景快照、日志与版本</div></div></div>';
+  h += '<div class="setgrid">';
+  h += '<section class="sect"><h2>授权与启动</h2><div class="sdesc">启动即申请管理员；无提权时「隐藏进程」不可用。</div>';
+  h += srow('以管理员身份运行', '当前令牌：高完整性 · 已提权', '<span class="tag ok">已启用</span>');
+  h += srow('开机自启', '通过任务计划在登录时启动，不写入 Run 键', sw('autostart'));
+  h += srow('退出时还原全部', '关闭控制台前恢复窗口样式与显示亲和性', sw('restoreOnExit'));
+  h += '</section>';
+
+  h += '<section class="sect"><h2>热键</h2><div class="sdesc">全局热键由控制台注册；点击可重新录制。</div>';
+  h += hkrow(0, '拾取窗口', '控制台隐藏，取鼠标下的窗口', ['Ctrl','Alt','P']);
+  h += hkrow(1, '暂停全部', '保留规则，撤销注入', ['Ctrl','Alt','Space']);
+  h += hkrow(2, '全部还原', '恢复所有窗口与显示亲和性', ['Ctrl','Alt','R']);
+  h += '</section>';
+
+  h += '<section class="sect"><h2>托盘</h2><div class="sdesc">控制台可以退到通知区域，规则照常生效。</div>';
+  h += srow('缩到托盘', '关闭窗口时隐藏到托盘而不是退出', sw('tray'));
+  h += srow('托盘提示', '鼠标悬停显示当前生效数量', '<span class="tag">已开启</span>');
+  h += srow('关闭按钮行为', '缩到托盘 · 保持规则', '<span class="tag">缩到托盘</span>');
+  h += '</section>';
+
+  h += '<section class="sect"><h2>场景快照</h2><div class="sdesc">把当前整套规则存成一份可切换的配置。</div>';
+  h += snap('工作', '2026-12-05 09:12', '17 条规则 · 5 个应用');
+  h += snap('演示勿扰', '2026-12-04 20:40', '26 条规则 · 9 个应用');
+  h += snap('静默', '2026-11-30 15:02', '8 条规则 · 3 个应用');
+  h += '<div class="srow"><div><b>保存当前配置</b><span>包含进程规则、非进程规则与热键</span></div><button class="btn sm" data-act="savesnap">' + ic('plus','sm') + '新建快照</button></div>';
+  h += '</section>';
+
+  h += '<section class="sect"><h2>日志</h2><div class="sdesc">滚动保留最近 500 条，可在「活动」中筛选。</div>';
+  h += srow('日志级别', '记录注入、规则与错误', '<span class="tag acc">信息</span>');
+  h += srow('自动清理', '保留 7 天或 500 条，先到为准', '<span class="tag">7 天</span>');
+  h += '</section>';
+
+  h += '<section class="sect"><h2>版本与构建</h2><div class="sdesc">无网络也可启动，检查更新失败不影响使用。</div>';
+  h += vline('版本', '2.4.1');
+  h += vline('构建号', '20261205.1');
+  h += vline('提交', 'a91f3c2');
+  h += vline('注入器', 'ctcore.dll 2.4.1');
+  h += vline('通道', '稳定版');
+  h += '<div class="srow" style="margin-top:6px"><div><b>检查更新</b><span>上次检查 2026-12-05 09:00</span></div><button class="btn sm" data-act="update">' + ic('refresh','sm') + '检查</button></div>';
+  h += '</section>';
+  h += '</div>';
+  return h;
+}
+
+function renderNav(){
+  var h = '';
+  VIEWS.forEach(function(v){
+    var cur = S.view === v.id ? ' aria-current="page"' : '';
+    h += '<button class="nav" data-act="nav" data-v="' + v.id + '"' + cur + '>' + ic(v.icon) + '<span>' + v.label + '</span>'
+      + (v.id === 'settings' ? '' : '<span class="n">' + v.count() + '</span>') + '</button>';
+    if (v.id === 'apps') h += '<div class="rail-sep"></div>';
+  });
+  h += '<div class="rail-foot"><div><span class="k">上次刷新</span> 12:04:31</div>'
+    + '<div><span class="k">构建</span> <code>20261205.1</code></div>'
+    + '<div><span class="k">注入器</span> <code>ctcore 2.4.1</code></div></div>';
+  document.getElementById('rail').innerHTML = h;
+}
+function viewHTML(){
+  if (S.view === 'apps') return appsView();
+  if (S.view === 'rules') return rulesView();
+  if (S.view === 'checks') return checksView();
+  if (S.view === 'logs') return logsView();
+  return settingsView();
+}
+function render(){
+  var ae = document.activeElement;
+  var aid = ae && ae.id ? ae.id : null;
+  var sel = null;
+  try { if (aid && ae.setSelectionRange) sel = ae.selectionStart; } catch (e) {}
+  document.getElementById('view').innerHTML = viewHTML();
+  renderNav();
+  document.getElementById('pausebar').hidden = !S.paused;
+  document.getElementById('pauseLabel').textContent = S.paused ? '恢复全部' : '暂停全部';
+  document.getElementById('ruleCount').textContent = totalRules();
+  var pb = document.querySelector('[data-act="pause"]');
+  if (pb) pb.setAttribute('aria-pressed', S.paused ? 'true' : 'false');
+  if (aid){
+    var el = document.getElementById(aid);
+    if (el){
+      el.focus();
+      if (sel !== null && el.setSelectionRange){ try { el.setSelectionRange(sel, sel); } catch (e) {} }
+    }
+  }
+}
+
+var toastTimer = null;
+function toast(msg, kind){
+  var t = document.getElementById('toast');
+  t.className = 'toast on' + (kind ? ' ' + kind : '');
+  t.querySelector('span').textContent = msg;
+  t.querySelector('use').setAttribute('href', kind === 'warn' ? '#i-alert' : '#i-check');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(function(){ t.className = 'toast'; }, 2800);
+}
+function showSheet(inner){
+  var o = document.getElementById('overlay');
+  o.innerHTML = '<div class="sheet" role="dialog" aria-modal="true">' + inner + '</div>';
+  o.hidden = false;
+}
+function closeSheet(){
+  var o = document.getElementById('overlay');
+  o.hidden = true;
+  o.innerHTML = '';
+}
+var pendingOk = null;
+function confirmSheet(title, desc, bullets, okLabel, onOk, danger){
+  var h = '<h3>' + title + '</h3><div class="sd">' + desc + '</div><div class="sbody">';
+  bullets.forEach(function(b){ h += '<div class="vline"><span>' + b[0] + '</span><code>' + b[1] + '</code></div>'; });
+  h += '</div><div class="sfoot"><button class="btn ghost" data-act="closeSheet">取消</button>'
+    + '<button class="btn ' + (danger ? 'danger' : 'primary') + '" data-act="sheetOk">' + okLabel + '</button></div>';
+  showSheet(h);
+  pendingOk = onOk;
+}
+function placeFixed(el, anchor, align){
+  el.hidden = false;
+  var r = anchor.getBoundingClientRect();
+  var w = el.offsetWidth, hh = el.offsetHeight;
+  var top = r.bottom + 6, left = align === 'right' ? r.right - w : r.left;
+  if (top + hh > window.innerHeight - 8) top = r.top - hh - 6;
+  if (top < 8) top = 8;
+  if (left < 8) left = 8;
+  if (left + w > window.innerWidth - 8) left = window.innerWidth - w - 8;
+  el.style.top = top + 'px';
+  el.style.left = left + 'px';
+}
+function openMenu(anchor){
+  var m = document.getElementById('menu');
+  m.innerHTML = '<button data-act="uninstall" role="menuitem">' + ic('power','sm') + '卸载注入<span>规则保留</span></button>'
+    + '<button data-act="clearRules" role="menuitem" class="danger">' + ic('trash','sm') + '清空规则<span>' + totalRules() + ' 条</span></button>'
+    + '<div class="sep"></div>'
+    + '<button data-act="reload" role="menuitem">' + ic('refresh','sm') + '重新加载规则</button>'
+    + '<button data-act="openlog" role="menuitem">' + ic('folder','sm') + '打开日志目录</button>';
+  placeFixed(m, anchor, 'right');
+}
+function openLegend(anchor){
+  var pop = document.getElementById('pop');
+  var rows = [
+    ['off','未设规则','开关关闭，注册表没有它'],
+    ['pending','待注入','规则已写入，注入未完成'],
+    ['partial','部分生效','一部分进程注入成功'],
+    ['ok','已生效','可见进程全部已注入'],
+    ['blocked','做不了','受保护或未提权'],
+    ['paused','已暂停','规则保留，注入撤销']
+  ];
+  var h = '<h4>状态图例</h4>';
+  rows.forEach(function(r){
+    var on = (r[0] === 'ok' || r[0] === 'blocked' || r[0] === 'partial' || r[0] === 'pending' || r[0] === 'paused');
+    h += '<div class="lg"><button class="sw" data-state="' + r[0] + '" aria-checked="' + (on ? 'true' : 'false') + '" tabindex="-1"></button>'
+      + '<span class="lgt">' + r[1] + '</span><span class="d">' + r[2] + '</span></div>';
+  });
+  pop.innerHTML = h;
+  placeFixed(pop, anchor, 'right');
+}
+
+function toggleCap(id, cap){
+  var a = byId(id);
+  if (!a) return;
+  if (S.paused){ toast('全局暂停中，先恢复再调整规则', 'warn'); return; }
+  a.caps[cap] = !a.caps[cap];
+  if (a.caps[cap]){
+    if (cap === 'hide'){
+      if (a.protected >= a.n){ toast(a.name + ' 的进程全部受保护，规则已记录但注入会被拒绝', 'warn'); }
+      else {
+        for (var i = 0; i < a.procs.length; i++) if (!a.procs[i].protected) a.procs[i].injected = true;
+        a.injected = a.n - a.protected;
+        toast('已对 ' + a.name + ' 下发隐藏规则 · ' + a.injected + ' 个进程');
+      }
+    } else {
+      a.winOk = true;
+      toast(cap === 'taskbar' ? '已移出任务栏 · ' + a.name : '已开启防截屏 · ' + a.name);
+    }
+  } else {
+    if (cap === 'hide'){ for (var j = 0; j < a.procs.length; j++) a.procs[j].injected = false; a.injected = 0; }
+    toast('已关闭 · ' + a.name);
+  }
+  render();
+}
+function retryInject(id, pid){
+  var a = byId(id);
+  if (!a) return;
+  var pr = null;
+  for (var i = 0; i < a.procs.length; i++) if (a.procs[i].pid == pid) pr = a.procs[i];
+  if (!pr) return;
+  if (pr.protected){ toast('该进程受保护，注入器主动放弃（这是边界，不是故障）', 'warn'); return; }
+  pr.injected = true;
+  var c = 0;
+  for (var j = 0; j < a.procs.length; j++) if (a.procs[j].injected) c++;
+  a.injected = c;
+  toast('重新注入成功 · PID ' + pid + ' · ctcore.dll');
+  render();
+}
+function ensureObservers(){
+  var o = observerState();
+  [o.ex, o.tm].forEach(function(a){
+    if (!a) return;
+    a.caps.hide = true; a.caps.taskbar = true; a.caps.capture = true;
+    a.winOk = true;
+    for (var i = 0; i < a.procs.length; i++) a.procs[i].injected = true;
+    a.injected = a.n;
+  });
+  render();
+  toast('观察者已处理 · 任务管理器与 explorer 已注入，隐藏现在成立');
+}
+function openPick(){
+  var h = '<h3>拾取窗口</h3><div class="sd">控制台会先隐藏，再取鼠标下那个窗口。也可以用热键 Ctrl+Alt+P。</div>';
+  h += '<div class="sbody" id="pickBody"><div class="pickscan"><span class="spin"></span>正在扫描鼠标位置下的窗口…</div></div>';
+  h += '<div class="sfoot"><button class="btn ghost" data-act="closeSheet">取消</button></div>';
+  showSheet(h);
+  setTimeout(function(){
+    var box = document.getElementById('pickBody');
+    if (!box) return;
+    var cands = apps.filter(function(a){ return !a.noWin && (a.exe === 'WeChat.exe' || a.exe === 'chrome.exe' || a.exe === 'Code.exe' || a.exe === 'DingTalk.exe'); }).slice(0, 3);
+    if (!cands.length) cands = apps.filter(function(a){ return !a.noWin; }).slice(0, 3);
+    var hh = '';
+    cands.forEach(function(a){
+      hh += '<button class="pick" data-act="pickwin" data-id="' + a.id + '">' + tileOf(a)
+        + '<div class="pinfo"><b>' + esc(a.name) + ' · ' + esc(a.exe.replace('.exe','')) + '</b>'
+        + '<span>PID ' + a.procs[0].pid + ' · ' + esc(a.procs[0].title) + '</span></div>'
+        + '<span class="tag acc">选中</span></button>';
+    });
+    hh += '<div class="alert">' + ic('info','sm') + '<span>拾取只读取窗口信息，不会立刻改动状态；选中后跳到该应用，由你决定开关。</span></div>';
+    box.innerHTML = hh;
+  }, 750);
+}
+function pickWin(id){
+  closeSheet();
+  S.view = 'apps'; S.q = ''; S.filter = 'all'; S.open[id] = true;
+  render();
+  var el = document.querySelector('[data-row="' + id + '"]');
+  if (el){
+    el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    el.classList.add('flash');
+    setTimeout(function(){ el.classList.remove('flash'); }, 1600);
+  }
+  var a = byId(id);
+  toast('已拾取 ' + a.name + ' · PID ' + a.procs[0].pid);
+}
+
+document.addEventListener('click', function(ev){
+  var t = ev.target.closest ? ev.target.closest('[data-act]') : null;
+  var menu = document.getElementById('menu');
+  var pop = document.getElementById('pop');
+  if (!t || (t.getAttribute('data-act') !== 'more' && !menu.contains(t))) menu.hidden = true;
+  if (!t || (t.getAttribute('data-act') !== 'legend' && !pop.contains(t))) pop.hidden = true;
+  if (!t) return;
+  var act = t.getAttribute('data-act');
+
+  if (act === 'nav'){
+    S.view = t.getAttribute('data-v');
+    try { history.replaceState(null, '', '#' + S.view); } catch (e) {}
+    render();
+    document.getElementById('scroll').scrollTop = 0;
+    return;
+  }
+  if (act === 'toggle'){ toggleCap(t.getAttribute('data-id'), t.getAttribute('data-cap')); return; }
+  if (act === 'expand'){
+    var id = t.getAttribute('data-id');
+    var wrap = document.querySelector('[data-row="' + id + '"]');
+    if (!wrap) return;
+    S.open[id] = !S.open[id];
+    var inner = wrap.querySelector('.detail > .inner');
+    if (S.open[id] && inner && !inner.firstChild) inner.innerHTML = detailHTML(byId(id));
+    wrap.classList.toggle('open', S.open[id]);
+    var row = wrap.querySelector('.row');
+    if (row) row.setAttribute('aria-expanded', S.open[id] ? 'true' : 'false');
+    return;
+  }
+  if (act === 'retry'){ retryInject(t.getAttribute('data-id'), t.getAttribute('data-pid')); return; }
+  if (act === 'chip'){ S.filter = t.getAttribute('data-f'); render(); return; }
+  if (act === 'collapseAll'){ S.open = {}; render(); return; }
+  if (act === 'expandVisible'){
+    filtered().slice(0, 6).forEach(function(a){ S.open[a.id] = true; });
+    render(); return;
+  }
+  if (act === 'clearq'){ S.q = ''; S.filter = 'all'; render(); return; }
+  if (act === 'legend'){ openLegend(t); return; }
+  if (act === 'refresh'){
+    toast('已刷新 · ' + apps.length + ' 个应用 / ' + apps.reduce(function(s,a){ return s + a.n; }, 0) + ' 个进程');
+    render(); return;
+  }
+  if (act === 'pick'){ openPick(); return; }
+  if (act === 'pickwin'){ pickWin(t.getAttribute('data-id')); return; }
+  if (act === 'more'){ openMenu(t); return; }
+  if (act === 'pause' || act === 'resume'){
+    S.paused = !S.paused;
+    render();
+    toast(S.paused ? '已暂停全部 · 规则保留，注入已撤销' : '已恢复 · 规则重新生效');
+    return;
+  }
+  if (act === 'fixObs'){ ensureObservers(); return; }
+  if (act === 'uninstall'){
+    confirmSheet('卸载注入？', '撤销所有已注入的模块，进程回到原始状态。规则不会删除，下次开启能力时重新注入。',
+      [['受影响进程', apps.reduce(function(s,a){ return s + a.injected; }, 0) + ' 个'],
+       ['保留规则', totalRules() + ' 条'],
+       ['常驻服务', '无']], '卸载注入', function(){
+        apps.forEach(function(a){ for (var i = 0; i < a.procs.length; i++) a.procs[i].injected = false; a.injected = 0; });
+        S.paused = false;
+        render();
+        toast('已卸载注入 · 规则保留 ' + totalRules() + ' 条');
+      }, true);
+    return;
+  }
+  if (act === 'clearRules'){
+    confirmSheet('清空全部规则？', '删除注册表中的所有能力规则与非进程规则。不可撤销，进程会立即回到可被观察的状态。',
+      [['进程规则', totalRules() + ' 条'], ['非进程规则', rules.length + ' 条'], ['观察者处理', '会一并撤销']], '清空规则', function(){
+        apps.forEach(function(a){
+          a.caps.hide = false; a.caps.taskbar = false; a.caps.capture = false;
+          for (var i = 0; i < a.procs.length; i++) a.procs[i].injected = false;
+          a.injected = 0;
+        });
+        rules.forEach(function(r){ r.on = false; });
+        S.paused = false;
+        render();
+        toast('规则已清空 · 应用列表回到初始状态');
+      }, true);
+    return;
+  }
+  if (act === 'reload'){ toast('已从注册表重新加载 · ' + totalRules() + ' 条规则'); return; }
+  if (act === 'openlog'){ toast('日志目录：AppData/Roaming/Curtain/logs'); return; }
+  if (act === 'sheetOk'){ var cb = pendingOk; pendingOk = null; closeSheet(); if (cb) cb(); return; }
+  if (act === 'closeSheet'){ pendingOk = null; closeSheet(); return; }
+  if (act === 'rk'){ S.ruleKind = t.getAttribute('data-k'); render(); return; }
+  if (act === 'rtoggle'){
+    var rid = t.getAttribute('data-id');
+    rules.forEach(function(r){ if (r.id === rid) r.on = !r.on; });
+    render(); return;
+  }
+  if (act === 'rdel'){
+    var did = t.getAttribute('data-id');
+    rules = rules.filter(function(r){ return r.id !== did; });
+    render(); toast('规则已删除'); return;
+  }
+  if (act === 'composer'){ S.composer = true; render(); var ci = document.getElementById('cName'); if (ci) ci.focus(); return; }
+  if (act === 'cCancel'){ S.composer = false; render(); return; }
+  if (act === 'cSave'){
+    var kind = document.getElementById('cKind').value;
+    var nm = document.getElementById('cName').value.trim() || '未命名规则';
+    var mt = document.getElementById('cMatch').value.trim() || '（未填写匹配对象）';
+    var ef = document.getElementById('cEffect').value.trim() || '枚举时省略';
+    rules.unshift({ id:'r' + (Date.now() % 100000), kind:kind, name:nm, match:mt, effect:ef, on:true });
+    S.composer = false;
+    render();
+    toast('已新增规则 · ' + kind + ' / ' + nm);
+    return;
+  }
+  if (act === 'runcheck'){
+    if (S.checking) return;
+    S.checking = true; render();
+    setTimeout(function(){ S.checking = false; render(); toast('自检完成 · 27 通过 · 3 失败 · 2 跳过'); }, 1100);
+    return;
+  }
+  if (act === 'lf'){ S.logLevel = t.getAttribute('data-l'); render(); return; }
+  if (act === 'clearlog'){ LOGS.length = 0; render(); toast('日志已清空'); return; }
+  if (act === 'set'){
+    var key = t.getAttribute('data-key');
+    S.set[key] = !S.set[key];
+    render();
+    toast((S.set[key] ? '已开启 · ' : '已关闭 · ') + key);
+    return;
+  }
+  if (act === 'hotkey'){
+    var hi = parseInt(t.getAttribute('data-i'), 10);
+    S.recording = hi; render();
+    setTimeout(function(){ if (S.recording === hi){ S.recording = -1; render(); } }, 2200);
+    return;
+  }
+  if (act === 'snapapply'){ toast('已应用场景 · ' + t.getAttribute('data-n')); return; }
+  if (act === 'snapdel'){ toast('快照已删除 · ' + t.getAttribute('data-n')); return; }
+  if (act === 'savesnap'){ toast('已保存当前配置为新快照'); return; }
+  if (act === 'update'){ toast('已是最新版本 · 2.4.1 (20261205.1)'); return; }
+});
+
+document.addEventListener('input', function(ev){
+  if (ev.target && ev.target.id === 'q'){ S.q = ev.target.value; render(); }
+});
+document.addEventListener('change', function(ev){
+  if (ev.target && ev.target.getAttribute('data-act') === 'sort'){ S.sort = ev.target.value; render(); }
+});
+document.addEventListener('keydown', function(ev){
+  var ae = document.activeElement;
+  var typing = ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT');
+  if (ev.key === '/' && !typing){
+    ev.preventDefault();
+    if (S.view !== 'apps'){ S.view = 'apps'; render(); }
+    var q = document.getElementById('q');
+    if (q) q.focus();
+    return;
+  }
+  if (ev.key === 'Escape'){
+    closeSheet();
+    document.getElementById('menu').hidden = true;
+    document.getElementById('pop').hidden = true;
+    if (S.q){ S.q = ''; render(); }
+    return;
+  }
+  if ((ev.key === 'Enter' || ev.key === ' ') && ae && ae.classList && ae.classList.contains('row')){
+    ev.preventDefault();
+    ae.click();
+  }
+});
+document.getElementById('overlay').addEventListener('click', function(ev){
+  if (ev.target === this){ pendingOk = null; closeSheet(); }
+});
+window.addEventListener('resize', function(){
+  document.getElementById('menu').hidden = true;
+  document.getElementById('pop').hidden = true;
+});
+
+var bootView = String(location.hash || '').replace('#', '');
+if (bootView && VIEWS.some(function(v){ return v.id === bootView; })) S.view = bootView;
+render();
+})();
+</script>
+</body>
+</html>

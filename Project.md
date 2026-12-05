@@ -85,8 +85,38 @@ Windows 用户态（ring 3）的窗口与对象呈现管理工具：把指定进
 
 ## 控制台
 
-WPF + WebView2 承载单文件 HTML（`wwwroot/index.html`），`postMessage` 桥，只有注册表读写与只读查询两条路径，
-不新增命名管道、不建监听端口。
+WPF + WebView2 承载 `wwwroot/` 下的静态前端：`index.html`（结构）+ `app.css`（token → 组件 → 工具类 → 媒体查询）+
+`app.js`（渲染与桥），带 CSP `default-src 'none'; style-src 'self'; script-src 'self'`，`postMessage` 桥，
+只有注册表读写与只读查询两条路径，不新增命名管道、不建监听端口。
+
+### 观察者与提权（2026-12-05）
+
+隐藏改的是「查询结果」，所以**看结果的那个进程自己必须被注入**：`explorer`（任务栏/Alt-Tab）与
+`Taskmgr`（任务管理器）。原来只在"规则变更那一刻"同步一次，任务管理器往往之后才打开 → 它看到的是
+未过滤的原始列表，"隐藏了却还看得见"。现在控制台启动时拉起**观察者看门狗**（2.5 秒一轮，只在有
+隐藏/对象规则时干活），后开的 Taskmgr、重启的 explorer 都会在 2 秒内补注入；「脱离注入」会把看门狗
+暂停（直到下一次规则变更），不会刚卸掉又被注回去。
+
+**任务管理器是 High IL 进程**：非提权的控制台 `OpenProcess` 直接返回 5，注入不进去。双击启动会先
+`runas` 自我提权；如果 UAC 被取消/被策略拒绝，进程页顶部会显示横幅并提供「以管理员身份重启」按钮。
+命令行诊断：`CurtainConsole.exe --observers` 直接报出 explorer / Taskmgr 是否带头、当前是否提权。
+
+### 注入范围（2026-12-05）
+
+窗口维护位（`0x4`，采集排除 / 任务栏）**只注入拥有可见顶层窗口的那个进程**。规则是按进程名写的，
+但 Chromium 的 renderer / GPU / utility 同名同规则却没有窗口、且带 ACG/DEP 加固——注进去会让反射加载器
+执行失败并把整个进程带走（实测 msedge `0xc0000005` / WER `BEX64` / 出错模块 `unknown`）。
+另外注入结果为「受保护」的 PID 会被记进会话黑名单，不再重试（每次重试等于再崩一次），「脱离注入」清空。
+
+### 载荷边界（2026-12-05，构建 1930）
+
+载荷只做 **Windows 规定必须由窗口所属进程调用**的那一件事：`SetWindowDisplayAffinity`。
+任务栏（`WS_EX_TOOLWINDOW`）改由控制台 `TaskbarStyles.cs` 跨进程做——实测 notepad `0x110 → 0x190 → 0x110`，
+原始样式记在 `%ProgramData%\Curtain\window-style.json` 并在还原前校验句柄/类名。
+因此**任务栏规则不再注入目标进程**，任务栏规则单独存在时 `mask=0`。
+
+注入前还会查目标的缓解措施：ACG / CIG 命中直接判「受保护」而不尝试。
+规则→掩码的纯逻辑可用 `CurtainConsole.exe --selftest-rules` 自检（9 条断言，无需注入/管理员）。
 
 页面：进程（主轴）/ 对象 / 自检 / 设置。进程页一行一个应用（同名多进程合并，展开可单实例操作），
 每行三个开关：隐藏进程（写 `pid`）、任务栏（写 `taskbar`）、防截屏（写 `capture`/`nocapture`）。
@@ -119,7 +149,7 @@ WPF + WebView2 承载单文件 HTML（`wwwroot/index.html`），`postMessage` �
 「暂停」只翻配置键里的 `pause` 一个 DWORD：载荷的配置线程每 3 秒重读一次，暂停时拿到的是一份空规则，
 所以隐藏与窗口状态会在几秒内自己退回，规则一条都不丢；恢复后同样自动生效。
 「场景」把当前全部规则（pid / process_names / capture / nocapture / taskbar + 两个模式）存成一份快照，
-放在 `%APPDATA%\Curtain\profiles.json`，一键应用；应用后注入状态会跟着对齐（不需要 hook 的卸掉，需要的补上）。
+放在 `%ProgramData%\Curtain\profiles.json`，一键应用；应用后注入状态会跟着对齐（不需要 hook 的卸掉，需要的补上）。
 
 ### 无界面模式
 
@@ -193,7 +223,9 @@ Win11 记事本把新实例并成标签页，同进程多窗口不是"多实例"
 - 回归：`pwsh -NoProfile -File tests\run-tests.ps1`（只做单进程注入与自注入基准，结束时脱钩并清规则）
 - 性能：`CurtainConsole.exe --bench --mask=1|2|8|none [--dir=…]`（目录 / CPU / 窗口枚举），
   `--state` 会在日志里写两次构建耗时（首次 = 全机认领，第二次 = 界面长驻成本）
-- 界面截图：`pwsh -NoProfile -File tools\ui-shots.ps1`（Edge headless + iframe 固定内宽）
+- 前端门禁：`node tools/ui-audit.mjs`（Edge headless + CDP，起本地 http 后逐条断言 28 条 R1–R28；`--json` 机器可读）
+- 界面截图：`pwsh -NoProfile -File tools\ui-shots.ps1`（= `node tools/ui-audit.mjs --only-shots`，出 1440/1024/390；
+  走 http 而不是 `file://`，因为 CSP 'self' 会拦掉 file 源的样式与脚本）
 - 改名门禁：`pwsh -NoProfile -File tools\rename-gate.ps1`（源码 + 二进制；`.md` 文档不在范围内）
 - CI：`.github/workflows/build.yml`（构建 + 产 SHA256；注入类判据需要交互桌面，留在本机）
 - 发布：推 `v*` tag 时 CI 自动建 Release 并挂便携版 zip + SHA256；安装包与两个 zip 的完整发布用 `tools/publish-release-assets.ps1`

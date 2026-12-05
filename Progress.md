@@ -14,6 +14,18 @@
 
 ## Recent Changes
 
+- 2026-12-05：控制台界面重构（纸色主题 + 前置链 + 异常优先 + 生效判定）。门禁 30/30，截图 `shots/ui-a-merge3`。
+  并存保留：`docs/ui-free-1`（矩阵表）与 `docs/ui-free-2`（对账单）两份子 Agent 设计稿供对照。
+- 2026-12-05：修「隐藏后任务管理器仍看得见」。根因是观察者只在规则变更时注入一次（任务管理器后开就没人注入），
+  且任务管理器是 High IL、非提权注入必然 `OpenProcess=5`。已加：看门狗（2.5s）+ 脱离注入时暂停 +
+  非管理员横幅/一键提权重启 + `--observers` 诊断。实测 `--observers` → `explorer(…)=injected Taskmgr=…`。
+  注意：本机 MSBuild 增量会被保留 mtime 的写入骗过，改 C# 一律 `-t:Rebuild`。
+- 2026-12-05：前端重构四批全完成（REQ-053）。新增 `tools/ui-audit.mjs` 客观门禁（Edge headless + CDP，28 条断言，
+  `--only-shots` 出 1440/1024/390 截图）：基线 1 PASS / 28 FAIL → 批 A 9 → 批 B 21 → 批 C 26 → 批 D **30 PASS / 0 FAIL / 0 SKIP**。
+  前端拆成 `index.html`(303 行) + `app.css` + `app.js`，带 CSP 'self'；`tools/ui-shots.ps1` 改为走 http（file:// 会被 CSP 拦）。
+  已补验：SDK 在 `%LOCALAPPDATA%\Microsoft\dotnet`（8.0.428/10.0.404），`dotnet build` 0 错误。发现 `PreserveNewest`
+  因 mtime 被保留而漏拷 `index.html`（静默打出发旧界面）→ 改 `Always`，源/输出哈希一致。
+  `tests/run-tests.ps1` 首次 38/40（T8 记事本窗口抖动），复跑 **40/40 全通过**。
 - 2026-12-04：新增「采集预览」（BitBlt 录屏视角，500ms 刷新）用于验证防截屏；界面文案精简（副标题/说明/设置项）。
 
 - 2026-12-04：上游遗留链修复——`Service.c` 补 `WriteCTHeader` 的 build/mask 参数与 `ctbuild.h`，

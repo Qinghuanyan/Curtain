@@ -1,0 +1,40 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>原型 C · 双栏工作台</title>
+<link rel="stylesheet" href="styles.css"><style>
+.app{display:grid;grid-template-columns:56px 300px minmax(0,1fr);height:100%}
+.rail{background:#fafbfc;border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;gap:6px;padding:14px 0}
+.rail button{width:40px;height:40px;border:0;border-radius:10px;background:none;color:var(--muted);font-size:16px}
+.rail button[aria-current=page]{background:var(--sel);color:var(--accent)}
+.list{background:#fff;border-right:1px solid var(--line);display:flex;flex-direction:column;min-width:0}
+.list .top{padding:10px 12px;border-bottom:1px solid var(--line)}.search{min-height:34px}
+.items{overflow:auto;flex:1}
+.item{display:grid;grid-template-columns:12px minmax(0,1fr) auto;gap:8px;align-items:center;padding:9px 12px;border-bottom:1px solid #f2f4f7;cursor:pointer}
+.item:hover{background:#f7f9fc}.item[aria-selected=true]{background:var(--sel)}
+.item .nm{font-weight:600;font-size:13px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.item .ex{color:var(--faint);font-size:11px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.detail{padding:20px 24px;overflow:auto;min-width:0}
+h1{font-size:18px;margin:0 0 2px}.sub{color:var(--muted);margin:0 0 16px}
+.block{background:#fff;border:1px solid var(--line);border-radius:10px;overflow:hidden;margin-bottom:12px}
+.block .hd{padding:10px 14px;border-bottom:1px solid var(--line);font-weight:600;font-size:13px}
+.block .row{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:12px 14px;border-bottom:1px solid var(--line)}
+.block .row:last-child{border-bottom:0}.block .t{font-weight:600}.block .d{color:var(--muted);font-size:12px}
+.hint{background:#fdf6e7;border:1px solid #efdcae;border-radius:10px;padding:10px 14px;color:#7a4b00;font-size:13px}
+</style></head><body>
+<div class="app"><nav class="rail"><button data-page="proc" aria-current="page">▣</button><button data-page="set">⚙</button></nav>
+<div class="list"><div class="top"><label class="search">🔍<input placeholder="搜索…"></label></div><div class="items" id="items"></div></div>
+<main class="detail" id="detail"></main></div>
+<script src="data.js"></script><script>
+var items=document.getElementById("items"),detail=document.getElementById("detail"),sel=0;
+function draw(){
+ items.innerHTML=APPS.map(function(a,i){return '<div class="item" data-i="'+i+'" aria-selected="'+(i===sel)+'"><span class="dot '+(a.hide?'on':'')+'"></span><span><span class="nm">'+a.n+'</span><span class="ex">'+a.exe+'</span></span><span class="faint num" style="font-size:11px">'+a.win+' 窗</span></div>'}).join("");
+ var a=APPS[sel];
+ detail.innerHTML='<h1>'+a.n+'</h1><p class="sub">'+a.exe+' · PID '+a.pid+' · '+a.title+'</p>'
+ +'<div class="block"><div class="hd">开关</div>'
+ +'<div class="row"><div><div class="t">隐藏进程</div><div class="d">按应用写 process_names，重启后仍生效</div></div>'+sw(a.hide)+'</div>'
+ +'<div class="row"><div><div class="t">移出任务栏</div><div class="d">翻转 WS_EX_TOOLWINDOW（控制台跨进程改）</div></div>'+sw(a.tb)+'</div>'
+ +'<div class="row"><div><div class="t">防截屏</div><div class="d">SetWindowDisplayAffinity(17)，只能由窗口所属进程调用</div></div>'+sw(a.cap)+'</div></div>'
+ +'<div class="block"><div class="hd">注入状态</div><div class="row"><div><div class="t">'+(a.hide?'已注入':'未注入')+'</div><div class="d">'+(a.hide?'构建 1930 · 掩码 0x3':'隐藏不需要注入目标进程')+'</div></div></div></div>'
+ +'<div class="hint">观察者：explorer ✓ · 任务管理器 ✗ —— 打开任务管理器后 2 秒内自动补注入。</div>';
+}
+draw();
+document.addEventListener("click",function(e){var it=e.target.closest("[data-i]");if(it){sel=+it.dataset.i;draw()}});
+</script></body></html>

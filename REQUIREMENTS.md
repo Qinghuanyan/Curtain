@@ -329,3 +329,35 @@
   实测依据：同一窗口 WDA=0 时采样 (255,0,0)，WDA=17 时同一坐标变为 (230,230,232)。
   同时精简界面文案：进程页副标题 80→34 字、三开关说明 3 行→2 行、设置页热键/托盘/还原/场景说明各压到一行。
 - 状态：done（构建号 1925；自检页与设置页均有「采集预览」入口）
+
+## REQ-053 — 前端重构：以可测标准逐批改造控制台 UI
+- 时间：2026-12-05 02:00
+- 描述：控制台前端（`CurtainConsole/wwwroot/index.html`，1370 行 / 61KB 单文件）按行业公认的可测标准重构，
+  不按主观审美。标准来源：WCAG 2.2 AA、WAI-ARIA APG、Windows 11 Fluent 基线、Nielsen 启发式、
+  OWASP/CSP、CSS 架构可测判据。共 28 条（R1–R28），分四批：A 正确性 / B 无障碍硬判据 / C 系统化一致性 / D 工程结构与门禁。
+  约束（操作者定）：允许改 csproj；不引入构建工具（原生 ES module + 手写 CSS）；只做暗色主题（token 结构留亮色扩展位）；
+  范围不含 WPF 自绘窗（`CapturePreviewWindow`）。桥协议与后端一行不改。
+- 新增门禁：`tools/ui-audit.mjs`（本机 Edge headless + CDP，起 127.0.0.1 临时静态服务，逐条断言 R1–R28，
+  支持 `--json` 与 `--shots=<dir>` 出 1440/1024/390 截图）。基线实测 **1 PASS / 28 FAIL**，批 A 后 **9 PASS / 20 FAIL**。
+- 验收：每批必须让对应 R 由 FAIL 转 PASS，且 `tools/ui-shots.ps1` 三档截图无回归；后端 `tests/run-tests.ps1` 不受影响。
+- 结果：**28 条全 PASS**（`node tools/ui-audit.mjs` → PASS 30 / FAIL 0 / SKIP 0，含 R14b 与 R17b 两个子项）。基线 1 PASS / 28 FAIL。
+- 批 A（正确性）：R1 轮询不再打飞焦点（`data-fk` 标识 + 还原）、R2 忙碌态置灰 + `aria-busy`、R3 互斥锁 `finally`、
+  R4 待确认态按控件独立、R5 空态按钮幂等、R6 一 tab 一 panel + roving tabindex + ←→/Home/End。
+- 批 B（无障碍）：R7 开关三态对比度 1.37:1 → ≥3:1（新增 `--sw-*` token）、R8 列头不再对 AT 隐藏且每个开关自带列名、
+  R9 实例子行并入 `.rowgroup`、R10 桥调用加超时 + 拒绝路径、R11 快捷键披露（`aria-keyshortcuts` + 可见提示）、
+  R12 行为说明从 `title` 移到可见 `.note`、R13 chip/导航项加字重与边框宽线索、R14 控件高度统一 40/44（`--ctl`）、
+  R15 去掉 `overflow-x:hidden` 并修真实回流、R16 搜索框焦点环 2px、R18 JS 平滑滚动看 `prefers-reduced-motion`。
+- 批 C（系统化）：R19 20 个裸色值收进 token（`--sel-bg`/`--btn-*`/`--tag-*` 等）、R20 30 处内联 style → 工具类、
+  R21 网格列宽改 `--c-*` token（媒体查询只改值）、R22 去掉重复 `.row` 声明、R23 字号阶梯收敛到 5 档整数（11/12/13/14/17）、
+  R24 输入 120ms 防抖 + 渲染签名跳过无变化重建。
+- 批 D（工程结构）：R25 拆成 `index.html` + `app.css` + `app.js`（`csproj` 改 `wwwroot\**\*`）、
+  R26 全部 HTML 注入收口到 `setHtml()`，`esc()` 补齐单引号、R27 加 CSP `default-src 'none'; style-src 'self'; script-src 'self'`、
+  R28 门禁脚本 `tools/ui-audit.mjs` 进仓库。
+- 构建已验证：SDK 在 `%LOCALAPPDATA%\Microsoft\dotnet`（8.0.428 / 10.0.404），`dotnet build` **0 错误**；
+  并修掉一个静默故障：`PreserveNewest` 因写入保留了 mtime（源与输出同为旧时间戳）而跳过拷贝 `index.html`，
+  会打出一个引用新 css/js 却仍是旧单文件的界面 → 改 `CopyToOutputDirectory=Always`，改后源/输出三份哈希一致。
+- 后端回归 `tests/run-tests.ps1`：首次 38/40（T8 两条 affinity=no-window），复跑 **40/40 全通过**；
+  T8 属 Win11 记事本窗口枚举抖动（T16/T21 同类亲和性判据两次都过），与前端改动无关。
+- 门禁自检：故意注入 4 处违规（删 aria-controls、内联 style、删 CSP、关焦点还原）→ R6/R25/R27 立即 FAIL；
+  再把渲染签名跳过也拆掉后 R1 也 FAIL（诊断含期望 token）。还原后哈希回到原值、30/30。
+- 状态：done

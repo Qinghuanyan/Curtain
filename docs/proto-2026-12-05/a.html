@@ -1,0 +1,47 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>原型 A · Fluent 设置式</title>
+<link rel="stylesheet" href="styles.css"><style>
+.app{display:grid;grid-template-columns:220px minmax(0,1fr);height:100%}
+.nav{background:#fafbfc;border-right:1px solid var(--line);padding:14px 10px;display:flex;flex-direction:column;gap:4px}
+.brand{font-weight:600;padding:2px 10px 12px;font-size:15px}
+.nav button{border:0;background:none;display:flex;gap:10px;align-items:center;padding:9px 10px;border-radius:8px;color:var(--muted);text-align:left;min-height:40px;width:100%}
+.nav button[aria-current=page]{background:var(--sel);color:var(--ink);font-weight:600}
+main{padding:22px 26px 40px;overflow:auto;min-width:0}
+.head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:14px}
+h1{font-size:18px;margin:0 0 4px}.sub{color:var(--muted);margin:0}
+.stack{display:flex;gap:8px}
+.toolbar{display:flex;gap:8px;align-items:center;margin-bottom:12px}
+.search{flex:1}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
+table{width:100%;border-collapse:collapse}
+th{font-size:12px;font-weight:600;color:var(--faint);text-align:left;padding:10px 14px;border-bottom:1px solid var(--line);white-space:nowrap}
+th.r,td.r{text-align:right}
+td{padding:0 14px;height:46px;border-bottom:1px solid var(--line)}
+tr:hover td{background:#f7f9fc}
+td .name{font-weight:600;display:block}td .meta{color:var(--faint);font-size:12px}
+.note{color:var(--muted);font-size:12px;margin-top:14px;border-left:2px solid var(--line2);padding-left:12px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.row:last-child{border-bottom:0}.row .t{font-weight:600}.row .d{color:var(--muted);font-size:12px}
+</style></head><body>
+<div class="app"><nav class="nav"><div class="brand">Curtain</div>
+<button data-page="proc" aria-current="page">▣ 进程</button><button data-page="set" aria-current="false">⚙ 设置</button></nav>
+<main>
+<section data-view="proc">
+ <div class="head"><div><h1>进程</h1><p class="sub">一行一个应用，同名多进程合并。</p></div>
+ <div class="stack"><button class="btn">⋯ 更多</button><button class="btn primary">清空规则</button></div></div>
+ <div class="toolbar"><label class="search">🔍<input placeholder="搜索进程名、窗口标题或 PID"></label>
+ <button class="chip" aria-pressed="true">只看已隐藏</button><button class="chip" aria-pressed="false">只看有窗口</button>
+ <span class="num muted" style="margin-left:auto">7 个应用 / 9 个进程 · 已注入 1</span></div>
+ <div class="card"><table><thead><tr><th>应用</th><th>PID</th><th>窗口</th><th class="r">隐藏进程</th><th class="r">任务栏</th><th class="r">防截屏</th></tr></thead><tbody id="tb"></tbody></table></div>
+ <p class="note">三个开关互不影响：「隐藏进程」按应用写规则；「任务栏」改窗口样式；「防截屏」按窗口排除采集。</p>
+</section>
+<section data-view="set" hidden>
+ <div class="head"><div><h1>设置</h1><p class="sub">分组卡片，一行一项。</p></div></div>
+ <div class="card">
+  <div class="row"><div><div class="t">全部隐藏 / 恢复（Ctrl+Alt+H）</div><div class="d">被占用会注册失败，日志有记录。</div></div><span class="sw" role="switch" aria-checked="true" tabindex="0"></span></div>
+  <div class="row"><div><div class="t">关闭时缩到托盘</div><div class="d">托盘右键恢复 / 退出；双击重开。</div></div><span class="sw" role="switch" aria-checked="true" tabindex="0"></span></div>
+  <div class="row"><div><div class="t">启动时检查更新</div><div class="d">只提示，不自动安装。</div></div><span class="sw" role="switch" aria-checked="false" tabindex="0"></span></div>
+ </div>
+</section></main></div>
+<script src="data.js"></script><script>
+document.getElementById("tb").innerHTML=APPS.map(function(a){return '<tr><td><span class="name">'+a.n+'</span><span class="meta">'+a.exe+' · '+a.title+'</span></td><td class="num">'+a.pid+'</td><td class="num">'+a.win+'</td><td class="r">'+sw(a.hide)+'</td><td class="r">'+sw(a.tb)+'</td><td class="r">'+sw(a.cap)+'</td></tr>'}).join("");
+</script></body></html>

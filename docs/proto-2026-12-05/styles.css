@@ -1,0 +1,20 @@
+:root{color-scheme:light;--bg:#f3f4f6;--panel:#fff;--line:#e4e6ea;--line2:#d3d7dd;--ink:#16181d;--muted:#4b5563;--faint:#6b7280;--accent:#2563eb;--sel:#e6eefb;--ok:#15803d;--bad:#c02b2b;--off:#7d8794;--r:10px}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:400 14px/1.5 "Segoe UI Variable Text","Segoe UI",system-ui,"Microsoft YaHei UI",sans-serif;-webkit-font-smoothing:antialiased}
+button{font:inherit;cursor:pointer}
+.btn{min-height:40px;padding:6px 14px;border-radius:8px;border:1px solid var(--line2);background:#fff;color:var(--ink)}
+.btn:hover{background:#f2f4f7}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+.chip{min-height:40px;padding:6px 12px;border-radius:8px;border:1px solid var(--line2);background:#fff;color:var(--muted)}
+.chip[aria-pressed=true]{border-color:var(--accent);background:#e8f0ff;color:var(--ink);font-weight:600}
+.sw{position:relative;display:inline-flex;width:34px;height:20px;border-radius:999px;background:var(--off);border:1px solid #69737f;cursor:pointer;vertical-align:middle;flex:none}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;transition:transform .15s}
+.sw[aria-checked=true]{background:var(--accent);border-color:var(--accent)}
+.sw[aria-checked=true]::after{transform:translateX(14px)}
+.num{font-variant-numeric:tabular-nums}.muted{color:var(--muted)}.faint{color:var(--faint)}
+.tag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:999px;border:1px solid var(--line2);color:var(--muted)}
+.tag.on{color:var(--ok);border-color:#bfe3cd;background:#eefaf1}
+.dot{width:8px;height:8px;border-radius:50%;background:#c9ced6;display:inline-block}.dot.on{background:var(--ok)}
+.search{display:flex;align-items:center;gap:8px;border:1px solid var(--line2);border-radius:8px;padding:0 10px;min-height:40px;background:#fff;min-width:0}
+.search input{border:0;outline:none;flex:1;font:inherit;background:none;min-width:0}
+[hidden]{display:none!important}

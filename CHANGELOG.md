@@ -122,3 +122,85 @@
 - 新增 Inno Setup 安装器脚本与 winget 清单生成；`Setup.cmd` 自提权并注册卸载项。
 - 修复 RuleSnapshot 属性遮蔽导致窗口规则不生效。
 - 回归扩到 40 项。
+
+## v2026.12.05-1 — 前端重构（REQ-053）
+
+- 新增 `tools/ui-audit.mjs`：Edge headless + CDP 的客观门禁，28 条断言（WCAG 2.2 AA / ARIA APG / Fluent / CSP / CSS 架构），
+  支持 `--json` 与 `--only-shots`；基线 1 PASS / 28 FAIL。
+- 控制台前端拆成 `wwwroot/index.html` + `app.css` + `app.js`，加 CSP（`default-src 'none'`，只允许同源样式与脚本），
+  `csproj` 复制规则改为 `wwwroot\**\*`。
+- 修：5 秒轮询重渲打飞键盘焦点、忙碌态静默丢弃点击、互斥锁无 finally、两个破坏性按钮共用计时器且 4 秒自动过期、
+  空态按钮被永久改写、tabs 缺 tabpanel/aria-controls/roving tabindex、开关三态对比度 1.37:1、列头对读屏隐藏、
+  桥调用无超时无拒绝路径、键盘快捷键未披露、状态只靠颜色、控件高度四套、`overflow-x:hidden` 掩盖回流、
+  搜索框无可见焦点环、JS 平滑滚动无视 reduced-motion；20 个裸色值收进 token、30 处内联样式改工具类、字号收敛 5 档。
+- `tools/ui-shots.ps1` 改为 `ui-audit.mjs --frames`（file:// 在 CSP 'self' 下会被拦），仍产出 `shots\shot-<宽>.png`
+  且图宽 = 内容宽 + 40（T10 契约）；截图前先删旧图，避免工具坏掉时用旧文件冒充通过。
+- `csproj` 的 wwwroot 拷贝改 `CopyToOutputDirectory=Always`：`PreserveNewest` 在 mtime 被保留的写入下会漏拷。
+- 回归 `tests/run-tests.ps1`：**40/40 通过**。
+
+## v2026.12.05-2 — 进程隐藏：观察者看门狗与提权
+
+- 修：隐藏某应用后，**之后才打开的任务管理器**仍能看到进程。原因是观察者（explorer / Taskmgr）只在
+  规则变更那一刻注入一次；任务管理器没开着就永远没人注入它。新增 2.5 秒观察者看门狗，后开的 Taskmgr、
+  重启的 explorer 会自动补注入；日志按"观察者+PID+结局"去重，不会刷屏。
+- 「脱离注入」后看门狗暂停，避免刚卸掉的钩子 2.5 秒后被注回去（直到下一次规则变更）。
+- 非管理员权限时：进程页顶部横幅 + 「以管理员身份重启」按钮；提权失败写日志（原来是静默 catch）。
+  原因：任务管理器是 High IL 进程，非提权控制台 `OpenProcess` 返回 5。
+- 新增诊断 `CurtainConsole.exe --observers`：一行报出 elevated / hideRules / watchPaused /
+  explorer 与 Taskmgr 是否带头 —— 排查"隐藏了但任务管理器还看得见"直接用这条。
+- 修构建陷阱：本机 MSBuild 增量判断会被"保留 mtime 的写入"骗过，改 C# 后必须 `-t:Rebuild`。
+
+## v2026.12.05-3 — 注入浏览器导致进程崩溃（BEX64）
+
+- 现象：给 Edge 勾「防截屏 / 任务栏」后，浏览器标签页崩成 `此页存在问题 / STATUS_ACCESS_VIOLATION`；
+  事件日志 `msedge.exe 0xc0000005`，WER 事件名 `BEX64`（DEP/ACG 拦下动态代码），出错模块 `unknown`。
+- 根因：采集/任务栏规则是按**进程名**写的，`DesiredMaskFor` 据此给所有同名进程都算了窗口维护位（`0x4`）。
+  于是 Chromium 的 renderer / GPU / utility 全被注入；这些进程没有顶层窗口、又带 ACG/DEP 加固，
+  反射加载器在远程线程里执行失败，失败方式不是返回 FALSE，而是直接把宿主进程带走。
+  日志里"受保护"的那几个 PID（19820 / 34284 / 37108 / 42576 / 43308 …）正是随后崩溃的进程。
+- 修复：①窗口维护位改为「规则需要 **且** 该 PID 拥有 ≥1 个可见顶层窗口」才给，只注入窗口宿主；
+  ②注入结果为「受保护」的 PID 记入黑名单，本会话不再重试（重试会再崩一次），「脱离注入」时清空。
+## v2026.12.05-4 — 注入链路三步加固（构建 1930）
+
+- **注入前缓解措施预检**：`GetProcessMitigationPolicy` 查 ACG(`ProcessDynamicCodePolicy`) / CIG(`ProcessSignaturePolicy`)，
+  命中就直接返回「受保护（ACG/CIG 已跳过）」，**一次都不试**。实测：往 msedge renderer 注 → `detail=CIG=1（已跳过）`，
+  Edge 14→14 未崩。
+- **载荷只保留 WDA**（对齐 injector2 的分界线）：`WindowAffinity.c` 里的 `WS_EX_TOOLWINDOW` 应用/还原整段关掉
+  （`wantTaskbarHide = FALSE`），任务栏改由控制台 `TaskbarStyles.cs` 跨进程 `SetWindowLongPtrW` 完成。
+  因此**任务栏规则不再需要注入目标**：`DesiredMaskPure` 只为"采集排除"返回 `0x4`。
+  实测：notepad exstyle `0x110 → 0x190 → 0x110`，跨进程可应用可还原。
+- **原始样式落盘**：`%APPDATA%\Curtain\window-style.json` 记录 `hwnd → {pid, class, style}`；
+  还原前校验窗口还活着且类名一致，句柄被复用就丢弃记录，绝不盲改别人的窗口。
+- **规则逻辑纯函数化 + 自检**：`DesiredMaskPure(name, rules, hide, hasVisibleWindow)` 无 I/O；
+  新增 `CurtainConsole.exe --selftest-rules`（9 条断言，秒级、无需注入/管理员，可进 CI），
+  其中一条专门钉死"全局采集 + 无窗口 → mask=0"这个崩溃回归点。
+- **新增诊断** `--maintain-taskbar`：手动跑一次任务栏维护并返回 `applied/reverted/tracked`。
+
+- 验证：修复前 10 个 msedge 进程被注入、6 个崩溃；修复后同一台机器同样操作只有 1 个（窗口宿主 39604）
+
+## v2026.12.05-6 — 安装器与配置位置（升权限模式）
+
+- 出真正的安装器：`tools/build-installer.ps1` 复用本机 Inno Setup 7.1.0（已复制到
+  `%LOCALAPPDATA%\Programs\InnoSetup-7.1.0` 并加入用户 PATH），产出 `release\Curtain-Setup-<版本>.exe`。
+- 配置与状态从 `%APPDATA%` 迁到 **`%ProgramData%`**：安装器是 `PrivilegesRequired=admin`，
+  per-user 目录在管理员安装模式下会落到管理员账户，普通用户反而读不到自己的配置。改后全机共用一份
+  （`profiles.json` 场景快照、`window-style.json` 窗口样式备份），与"单机单用户工具"的模型一致。
+  同步改了卸载脚本、回归脚本与文档。
+
+## v2026.12.05-5 — 控制台界面重构（纸色主题 + 前置链）
+
+- 主题换成**纸色日间**（底 `#f4f3ee` / 画布 `#fbfaf6` / 墨 `#191b17` / 苔绿 `#2b4a3e`），全部走 token 层，
+  33 组 token 替换、组件一处未改；门禁 R7 对比度一次通过。
+- 进程页加**前置链**：控制台是否提权 → 观察者已处理几个 → 还有几个应用待生效，缺口时直接给「处理观察者」；
+  把"隐藏依赖观察者"这个最反直觉的前提放到列表之上。
+- **异常优先排序**：做不到 → 待生效 → 部分生效 → 已生效 → 无规则（人来这里是处理异常的）。
+- **五段状态计数**：全部 / 有规则 / 生效中 / 待生效 / 做不到，替掉原来的「已注入 N」。
+- **行内状态词统一**成四类：无规则 / 已生效 / 待生效 / 做不到（另加处理中、待更新），与顶部计数同一套词。
+- 展开区加**生效判定三行**：规则（是否配置、按名还是按 PID）/ 执行（注入到哪一步 / 隐藏由观察者过滤）/ 边界（受保护原因）。
+- **自检页表格化**：判据 / 预期 / 实测 / 结论四列 + 表头；**空态**从居中大块改成左对齐一行。
+- **对象页**：「直接添加」并入列表卡，不再两张卡分离。
+- **设置页**：6 张卡重排成 5 组单一层级——行为（热键/托盘/自动检查）· 维护（日志与两个验证入口）· 场景 · 更新与版本 · 危险操作，每组一行一项。
+- 页头只留一个主操作（清空规则），刷新/拾取/暂停/卸载 DLL 收进「更多」下拉；底部说明折叠。
+- 期间门禁抓到我自己的三处回归：统计块引用后声明的 `summary`（TDZ）、新增两处 `innerHTML`（R26）、
+  `12.5px` 字号与重复 `.empty b`（R23/R22）——全部按门禁修回，保持 30/30。
+  被注入，Edge 13 个进程一个没崩，事件日志无新增 Application Error。
